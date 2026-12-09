@@ -639,7 +639,7 @@ function playCutscene(id, st, opts = {}) {
     }
     const waitTap = () => new Promise(r => { onTap = r; });
     ov.addEventListener('click', e => {
-      if (e.target.closest('.cs-choices')) return;
+      if (!e.target.isConnected || e.target.closest('.cs-choices')) return;
       if (e.target.closest('.cs-skip')) { skipping = true; if (finishType) finishType(); if (onTap) { const f = onTap; onTap = null; f(); } return; }
       if (finishType) return finishType();
       if (onTap) { const f = onTap; onTap = null; f(); }
@@ -650,6 +650,8 @@ function playCutscene(id, st, opts = {}) {
         choicesEl.innerHTML = opts2.map((x, i) => `<button class="btn${x.ok ? '' : ' locked'}" data-c="${i}" ${x.ok ? '' : 'disabled'}>${x.ok ? '' : '🔒 '}${esc(fillText(x.o.text, st))}</button>`).join('')
           || '<button class="btn" data-c="-1">Continue</button>';
         choicesEl.onclick = e => {
+          // Keep this tap from also reaching the dialogue box (which would skip the next line).
+          e.stopPropagation();
           const b = e.target.closest('[data-c]'); if (!b || b.disabled) return;
           choicesEl.innerHTML = ''; choicesEl.onclick = null;
           res(+b.dataset.c < 0 ? null : opts2[+b.dataset.c].o);
