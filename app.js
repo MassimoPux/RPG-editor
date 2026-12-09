@@ -100,6 +100,7 @@ function defaultGame(name) {
     backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', misc: 'Miscellaneous' },
     player: { startGold: 0 },
     screens: { explore: '', backpack: '', handbook: '', newDay: '' },
+    terms: { factor: 'Factor', factors: 'Factors' },
     openingCutscene: '',
     cutscenes: [],
     events: [],
@@ -108,9 +109,10 @@ function defaultGame(name) {
 function normalise(g) {
   const d = defaultGame(g.name);
   for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
-  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens']) g[k] = Object.assign({}, d[k], g[k]);
+  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens', 'terms']) g[k] = Object.assign({}, d[k], g[k]);
   g.stats.s1 = Object.assign({}, d.stats.s1, g.stats.s1);
   g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
+  for (const k of ['factor', 'factors']) if (!String(g.terms[k] || '').trim()) g.terms[k] = d.terms[k];
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
   g.events.forEach(e => { e.conds = e.conds || { mode: 'all', list: [] }; });
   return g;
@@ -120,7 +122,7 @@ function normalise(g) {
 const grp = () => ({ mode: 'all', list: [] });
 const CONDS = {
   stat:   { label: 'Stat',          d: () => ({ stat: 's1', op: '<=', value: 50 }) },
-  factor: { label: 'Factor',        d: () => ({ factor: G.factors[0]?.id || '', op: '>=', value: 1 }) },
+  factor: { get label() { return G.terms.factor; }, d: () => ({ factor: G.factors[0]?.id || '', op: '>=', value: 1 }) },
   gold:   { label: 'Gold',          d: () => ({ op: '>=', value: 10 }) },
   exp:    { label: 'Experience',    d: () => ({ op: '>=', value: 10 }) },
   hour:   { label: 'Time of day',   d: () => ({ op: '>=', value: 18 }) },
@@ -130,7 +132,7 @@ const CONDS = {
 };
 const EFFECTS = {
   stat:     { label: 'Change stat',          d: () => ({ stat: 's1', mode: 'add', value: -10 }) },
-  factor:   { label: 'Change factor',        d: () => ({ factor: G.factors[0]?.id || '', mode: 'add', value: 1 }) },
+  factor:   { get label() { return 'Change ' + G.terms.factor.toLowerCase(); }, d: () => ({ factor: G.factors[0]?.id || '', mode: 'add', value: 1 }) },
   gold:     { label: 'Gold',                 d: () => ({ mode: 'add', value: 10 }) },
   exp:      { label: 'Experience',           d: () => ({ mode: 'add', value: 10 }) },
   time:     { label: 'Pass time',            d: () => ({ value: 1 }) },
@@ -160,7 +162,7 @@ function tpl(name) {
     case 'cond': return { type: 'stat', ...CONDS.stat.d() };
     case 'eff': return { type: 'stat', ...EFFECTS.stat.d() };
     case 'option': return option('New option');
-    case 'factor': return { id: uid(), name: `Factor ${G.factors.length + 1}`, start: 0 };
+    case 'factor': return { id: uid(), name: `${G.terms.factor} ${G.factors.length + 1}`, start: 0 };
     case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100, media: '' };
     case 'event': return { id: uid(), name: `Event ${G.events.length + 1}`, where: G.wilds[0] ? 'wild:' + G.wilds[0].id : 'home', cutscene: '', chance: 25, weight: 1, repeat: 'always', conds: grp() };
   }
@@ -642,8 +644,9 @@ function SEL(label, path, opts, o = {}) {
   return label === null ? ctl : `<label class="f"><span>${esc(label)}</span>${ctl}</label>`;
 }
 const CHK = (label, path) => `<label class="tog"><input type="checkbox" data-path="${esc(path)}" data-rr="1" ${getPath(G, path) ? 'checked' : ''}> ${esc(label)}</label>`;
+const termFix = () => { for (const k of ['factor', 'factors']) if (!String(G.terms[k] || '').trim()) G.terms[k] = k === 'factor' ? 'Factor' : 'Factors'; };
 const statOpts = () => [['s1', G.stats.s1.name], ['s2', G.stats.s2.name]];
-const factorOpts = () => G.factors.length ? G.factors.map(f => [f.id, f.name]) : [['', '(no factors)']];
+const factorOpts = () => G.factors.length ? G.factors.map(f => [f.id, f.name]) : [['', `(no ${G.terms.factors.toLowerCase()})`]];
 const OPS = [['>=', 'at least'], ['<=', 'at most'], ['>', 'more than'], ['<', 'less than'], ['=', 'exactly'], ['!=', 'not']];
 const MODES = [['add', 'Add'], ['set', 'Set to']];
 const csOpts = (none = '— none —') => [['', none], ...G.cutscenes.map(c => [c.id, c.name])];
@@ -734,10 +737,11 @@ function tabStats() {
       `<div class="grid2">${F('Name', 'stats.s1.name', { rr: 1 })}${F('Maximum', 'stats.s1.max', { num: 1 })}</div>`) +
     SECT('s2', G.stats.s2.name, 'Starts at 0. Enemies increase it; reaching max is bad.',
       `<div class="grid2">${F('Name', 'stats.s2.name', { rr: 1 })}${F('Maximum', 'stats.s2.max', { num: 1 })}</div>`) +
-    SECT('factors', 'Factors', 'Each factor boosts type 2 attacks tagged with it. Values change during play.',
-      `${G.factors.map((f, i) => `<div class="item"><div class="ctop"><b>${esc(f.name)}</b>${xBtn('factors', i, `Remove "${f.name}"? Conditions and effects using it will stop working.`)}</div>
+    SECT('factors', G.terms.factors, `Each ${G.terms.factor.toLowerCase()} boosts type 2 attacks tagged with it. Values change during play.`,
+      `${SUB('What they’re called', `<div class="grid2">${F('Singular', 'terms.factor', { rr: 1, ph: 'Factor' })}${F('Plural', 'terms.factors', { rr: 1, ph: 'Factors' })}</div>`)}
+      ${SUB('List', '')}${G.factors.map((f, i) => `<div class="item"><div class="ctop"><b>${esc(f.name)}</b>${xBtn('factors', i, `Remove "${f.name}"? Conditions and effects using it will stop working.`)}</div>
         <div class="grid2">${F('Name', `factors.${i}.name`, { rr: 1 })}${F('Starting value', `factors.${i}.start`, { num: 1 })}</div></div>`).join('') || '<p class="muted">No factors.</p>'}
-      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="factors" data-tpl="factor">+ Add factor</button>`);
+      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="factors" data-tpl="factor">+ Add ${esc(G.terms.factor.toLowerCase())}</button>`);
 }
 function tabPlaces() {
   const L = G.labels;
@@ -866,6 +870,7 @@ function tabTime() {
       `<div class="grid2">${F(`${G.stats.s1.name} recovered`, 'rest.s1', { num: 1 })}${F(`${G.stats.s2.name} reduced`, 'rest.s2', { num: 1 })}</div>`);
 }
 function editorBody() {
+  termFix();
   return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, time: tabTime }[editTab] || tabGame)();
 }
 function renderEditor() {
@@ -876,7 +881,7 @@ function renderEditor() {
       <div class="title">${esc(G.name)}</div>
       <span id="status" class="status ok">Saved ✓</span>
     </div>
-    <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${k === editTab}" data-act="tab" data-tab="${k}">${esc(l)}</button>`).join('')}</div>
+    <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${k === editTab}" data-act="tab" data-tab="${k}">${esc(k === 'stats' ? 'Stats & ' + G.terms.factors.toLowerCase() : l)}</button>`).join('')}</div>
     <div id="edBody">${editorBody()}</div>${datalists()}
     <div class="foot"><button class="btn gold" data-act="playThis">▶ Play this game</button></div>`;
   window.scrollTo(0, scroll);
@@ -1086,7 +1091,7 @@ function renderPlay(view) {
     media = G.town.media;
     place = `<h2>${esc(G.town.name)}</h2>${G.town.description ? `<p class="muted">${esc(G.town.description)}</p>` : ''}`;
     menu = `<button class="btn" disabled>Shop <span class="k">step 4</span></button>
-            <button class="btn" disabled>Factor reduction <span class="k">step 3</span></button>
+            <button class="btn" disabled>${esc(G.terms.factor)} reduction <span class="k">step 3</span></button>
             <button class="btn" data-act="leaveTown">${esc(L.returnHome)} <span class="k">+1 h</span></button>`;
   } else {
     media = G.home.media;
@@ -1152,7 +1157,7 @@ function backpack() {
 }
 function handbook() {
   sheet({ title: G.labels.handbook, html: `${screenMedia(G.screens.handbook, 'smedia')}
-    <div class="item"><h3>Factors</h3>${G.factors.map(f => `<div class="row sb" style="margin-top:6px"><span>${esc(f.name)}</span><b>${esc(S.factors[f.id] ?? 0)}</b></div>`).join('') || '<p class="muted small">None.</p>'}</div>
+    <div class="item"><h3>${esc(G.terms.factors)}</h3>${G.factors.map(f => `<div class="row sb" style="margin-top:6px"><span>${esc(f.name)}</span><b>${esc(S.factors[f.id] ?? 0)}</b></div>`).join('') || '<p class="muted small">None.</p>'}</div>
     <div class="item"><h3>Progress</h3><div class="row sb" style="margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div></div>
     <div class="item"><h3>Skill tree</h3><p class="muted small" style="margin:4px 0 0">Coming in step 5.</p></div>
     <div class="item"><h3>Enemies</h3><p class="muted small" style="margin:4px 0 0">None encountered yet.</p></div>`,
