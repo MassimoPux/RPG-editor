@@ -1458,9 +1458,9 @@ function runBattle(enemyId, st, opts = {}) {
     <div class="btop"><span class="bclock" id="bclock"></span><button class="bhide" data-act="btoggle">Hide UI</button></div>
     <button class="bshow" data-act="btoggle">Show UI</button>
     <div class="bpanel">
-      <div class="bstats" id="bstats"></div>
       <div class="bfoe"><div class="row sb"><b>${esc(e.name)}</b><span class="muted small" id="bphase"></span><span class="small" id="bhpt"></span></div>
         <div class="bar hp"><i id="bhp"></i></div></div>
+      <div class="bstats" id="bstats"></div>
       <div class="bmsg" data-act="bnext" id="bmsg"></div>
       <div class="acts" id="acts">
         <button class="btn gold" data-act="bact" data-v="attack">Attack</button>
