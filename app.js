@@ -103,7 +103,7 @@ function defaultGame(name) {
     player: { startGold: 0 },
     screens: { explore: '', backpack: '', handbook: '', newDay: '' },
     terms: { factor: 'Factor', factors: 'Factors', trophy: 'Boss trophy', trophies: 'Boss trophies' },
-    battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '' },
+    battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '', hitSounds: [] },
     enemies: [],
     openingCutscene: '',
     folders: [],
@@ -190,6 +190,7 @@ function tpl(name) {
     case 'phase': return phaseTpl('New phase');
     case 'attack': return attackTpl('New attack');
     case 'xhitS2': return { id: uid(), on: 's2', which: 'any', value: Math.round(G.stats.s2.max * 0.7), chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
+    case 'sound': return '';
     case 'xhitF': return { id: uid(), on: 'factor', which: 'any', value: 5, chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
     case 'transition': return { id: uid(), to: '', conds: grp() };
     case 'trigger': return { id: uid(), name: 'New line', text: '', conds: grp(), once: true, effects: [], cutscene: '' };
@@ -211,7 +212,7 @@ function phaseTpl(name) {
 }
 function normEnemy(e) {
   const d = { name: 'Enemy', description: '', active: '', hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
-    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [],
+    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [], hurtSounds: [],
     loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
   for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
   e.loss = Object.assign({}, d.loss, e.loss);
@@ -1117,7 +1118,8 @@ function csDetail() {
 }
 function tabBattle() {
   return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
-      F('Base attack damage', 'battle.playerAttack', { num: 1 })) +
+      F('Base attack damage', 'battle.playerAttack', { num: 1 }) +
+      soundListUI('Default sounds when you damage an enemy', 'battle.hitSounds', 'Used for enemies that have no hit sounds of their own.')) +
     SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `A type 2 attack's amount = power × (1 + average of its tagged ${G.terms.factors.toLowerCase()} × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
       F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
     SECT('b-trophy', G.terms.trophies, 'Earned by beating a boss. Use the condition “' + G.terms.trophies + ' owned” to gate progress.',
@@ -1152,6 +1154,15 @@ function attackUI(a, p, arr, i) {
     ${effectsUI(p + '.effects', 'Extra effects when it hits')}
     ${inlineDialogueUI('atkdlg-' + a.id, p + '.steps', a.steps, 'Lines and choices shown right after this attack hits, over the battle image. Choices can apply effects, branch, or check stats and ' + G.terms.factors.toLowerCase() + '.')}
     ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
+}
+// A list of sounds that all play together; each can be one file or 🎲 random from a folder.
+function soundListUI(label, path, hint) {
+  let list = getPath(G, path);
+  if (!Array.isArray(list)) { list = []; setPath(G, path, list); }
+  return `<div class="f"><span class="fl">${esc(label)}</span>
+    ${list.map((v, i) => `<div class="ctop" style="margin-top:6px">${mediaBtn('', `${path}.${i}`, 'audio').replace('<span class="fl"></span>', '')}${xBtn(path, i)}</div>`).join('')}
+    ${hint && !list.length ? `<p class="muted small" style="margin:4px 0 0">${esc(hint)}</p>` : ''}
+    <button class="btn small" style="margin-top:6px" data-act="addTo" data-path="${esc(path)}" data-tpl="sound">+ Sound</button></div>`;
 }
 // A step list edited in place (no separate cutscene needed).
 function inlineDialogueUI(key, listPath, steps, hint) {
@@ -1206,6 +1217,7 @@ function enemyDetail() {
       ${F('Active times (shown in the handbook)', ep + '.active', { ph: 'e.g. Night, 8pm–6am' })}
       <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
       <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
+      ${soundListUI('Sounds when you damage it', ep + '.hurtSounds', 'None set: the default hit sounds from the Battle tab play.')}
       ${SEL('Cutscene when the battle starts', ep + '.introCutscene', csOpts())}`)}
     ${SECT('en-phases', 'Phases', 'The battle starts in phase 1. Each phase has its own attacks, image, and rules for when your stats run out.',
       e.phases.map((ph, k) => phaseUI(e, ep, ph, k)).join('') + `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.phases" data-tpl="phase">+ Phase</button>`)}
@@ -1816,6 +1828,8 @@ function runBattle(enemyId, st, opts = {}) {
         if (act === 'attack') {
           const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
           B.hp = Math.max(0, B.hp - dmg); B.flash = pickFrom(e.hurtMedia) || ''; refresh();
+          const hs = (e.hurtSounds || []).filter(Boolean).length ? e.hurtSounds : (G.battle.hitSounds || []);
+          if (dmg > 0) hs.filter(Boolean).forEach(v => sound(pickFrom(v, 'audio')));
           await say(`You attack ${e.name} for ${dmg} damage.`);
           B.flash = ''; refresh();
         } else if (act === 'defend') {
