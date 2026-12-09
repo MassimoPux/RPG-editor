@@ -90,15 +90,16 @@ function defaultGame(name) {
     factors: [f(1), f(2), f(3), f(4)],
     time: { dayStart: 6, dayEnd: 22, sleepFrom: 20 },
     rest: { s1: 15, s2: 15 },
-    home: { name: 'Home', description: 'Your base. Safe, for now.' },
-    town: { name: 'Town', description: 'Shops and services.' },
+    home: { name: 'Home', description: 'Your base. Safe, for now.', media: '' },
+    town: { name: 'Town', description: 'Shops and services.', media: '' },
     wilds: [
-      { id: uid(), name: 'Wild 1', description: '', owned: true, price: 0 },
-      { id: uid(), name: 'Wild 2', description: '', owned: true, price: 0 },
+      { id: uid(), name: 'Wild 1', description: '', owned: true, price: 0, media: '' },
+      { id: uid(), name: 'Wild 2', description: '', owned: true, price: 0, media: '' },
     ],
     labels: { explore: 'Explore', town: 'Town', rest: 'Rest', backpack: 'Backpack', handbook: 'Handbook', sleep: 'Sleep', returnHome: 'Return home' },
     backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', misc: 'Miscellaneous' },
     player: { startGold: 0 },
+    screens: { explore: '', backpack: '', handbook: '', newDay: '' },
     openingCutscene: '',
     cutscenes: [],
     events: [],
@@ -107,7 +108,7 @@ function defaultGame(name) {
 function normalise(g) {
   const d = defaultGame(g.name);
   for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
-  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player']) g[k] = Object.assign({}, d[k], g[k]);
+  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens']) g[k] = Object.assign({}, d[k], g[k]);
   g.stats.s1 = Object.assign({}, d.stats.s1, g.stats.s1);
   g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
@@ -160,7 +161,7 @@ function tpl(name) {
     case 'eff': return { type: 'stat', ...EFFECTS.stat.d() };
     case 'option': return option('New option');
     case 'factor': return { id: uid(), name: `Factor ${G.factors.length + 1}`, start: 0 };
-    case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100 };
+    case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100, media: '' };
     case 'event': return { id: uid(), name: `Event ${G.events.length + 1}`, where: G.wilds[0] ? 'wild:' + G.wilds[0].id : 'home', cutscene: '', chance: 25, weight: 1, repeat: 'always', conds: grp() };
   }
   return {};
@@ -623,7 +624,7 @@ async function importGameFile(f) {
 // =====================================================================
 // EDITOR — form builders
 // =====================================================================
-const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['menus', 'Menu names'], ['time', 'Time & rest']];
+const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['time', 'Time & rest']];
 
 function F(label, path, o = {}) {
   const v = getPath(G, path) ?? '';
@@ -687,11 +688,20 @@ function effectsUI(path, title = 'Effects') {
 function mediaBtn(label, path, kind) {
   const v = getPath(G, path) || '';
   let inner;
-  if (!v) inner = `<span class="th ph">${kind === 'audio' ? '—' : '↺'}</span><span>${kind === 'audio' ? 'No sound' : 'Keep previous'}</span>`;
+  if (!v) inner = kind === 'audio' ? `<span class="th ph">—</span><span>No sound</span>`
+    : kind === 'screen' ? `<span class="th ph">∅</span><span>No image</span>`
+    : `<span class="th ph">↺</span><span>Keep previous</span>`;
   else if (v === 'none') inner = `<span class="th ph">∅</span><span>None (clear)</span>`;
   else { const m = MEDIA.get(v); inner = m ? `${thumbHTML(v)}<span>${esc(m.name)}</span>` : `<span class="th ph">?</span><span>Missing file</span>`; }
   return `<div class="f"><span class="fl">${esc(label)}</span><button class="mbtn" data-act="pickMedia" data-path="${esc(path)}" data-kind="${kind}">${inner}</button></div>`;
 }
+// Collapsible sections; open/closed state is remembered on this phone.
+const collapsed = (() => { try { return new Set(JSON.parse(localStorage.getItem('rpgCollapsed') || '[]')); } catch (e) { return new Set(); } })();
+function SECT(key, title, desc, body, cls = 'sec') {
+  return `<details class="${cls}" data-sec="${esc(key)}"${collapsed.has(key) ? '' : ' open'}><summary><h3>${esc(title)}</h3></summary>
+    <div class="sbody">${desc ? `<p class="muted">${esc(desc)}</p>` : ''}${body}</div></details>`;
+}
+const SUB = (title, body) => `<div class="sub"><h4>${esc(title)}</h4>${body}</div>`;
 function collect(key) {
   const out = new Set();
   const walk = o => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === 'object') { for (const [k, v] of Object.entries(o)) { if (k === key && typeof v === 'string' && v.trim()) out.add(v.trim()); else walk(v); } } };
@@ -712,36 +722,47 @@ async function openEditor(id) {
 }
 
 function tabGame() {
-  return `<div class="sec"><h3>Game</h3><p class="muted">The basics shown on your launcher.</p>
-      ${F('Game name', 'name')}
+  return SECT('game', 'Game', 'The basics shown on your launcher.',
+      `${F('Game name', 'name')}
       ${F('Description (optional)', 'description', { area: 1 })}
       ${F('Starting gold', 'player.startGold', { num: 1 })}
-      ${SEL('Opening cutscene (plays when a new run starts)', 'openingCutscene', csOpts())}
-    </div>
-    <div class="sec"><h3>Coming next</h3><p class="muted" style="margin:0">Enemies, battles, items, the shop and the skill tree come in steps 3–5. They'll appear here as new tabs.</p></div>`;
+      ${SEL('Opening cutscene (plays when a new run starts)', 'openingCutscene', csOpts())}`) +
+    SECT('game-next', 'Coming next', '', `<p class="muted" style="margin:0">Enemies, battles, items, the shop and the skill tree come in steps 3–5. They'll appear here as new tabs.</p>`);
 }
 function tabStats() {
-  return `<div class="sec"><h3>${esc(G.stats.s1.name)}</h3><p class="muted">Starts full. Enemies reduce it; reaching 0 is bad.</p>
-      <div class="grid2">${F('Name', 'stats.s1.name', { rr: 1 })}${F('Maximum', 'stats.s1.max', { num: 1 })}</div></div>
-    <div class="sec"><h3>${esc(G.stats.s2.name)}</h3><p class="muted">Starts at 0. Enemies increase it; reaching max is bad.</p>
-      <div class="grid2">${F('Name', 'stats.s2.name', { rr: 1 })}${F('Maximum', 'stats.s2.max', { num: 1 })}</div></div>
-    <div class="sec"><h3>Factors</h3><p class="muted">Each factor boosts type 2 attacks tagged with it. Values change during play.</p>
-      ${G.factors.map((f, i) => `<div class="item"><div class="ctop"><b>${esc(f.name)}</b>${xBtn('factors', i, `Remove "${f.name}"? Conditions and effects using it will stop working.`)}</div>
+  return SECT('s1', G.stats.s1.name, 'Starts full. Enemies reduce it; reaching 0 is bad.',
+      `<div class="grid2">${F('Name', 'stats.s1.name', { rr: 1 })}${F('Maximum', 'stats.s1.max', { num: 1 })}</div>`) +
+    SECT('s2', G.stats.s2.name, 'Starts at 0. Enemies increase it; reaching max is bad.',
+      `<div class="grid2">${F('Name', 'stats.s2.name', { rr: 1 })}${F('Maximum', 'stats.s2.max', { num: 1 })}</div>`) +
+    SECT('factors', 'Factors', 'Each factor boosts type 2 attacks tagged with it. Values change during play.',
+      `${G.factors.map((f, i) => `<div class="item"><div class="ctop"><b>${esc(f.name)}</b>${xBtn('factors', i, `Remove "${f.name}"? Conditions and effects using it will stop working.`)}</div>
         <div class="grid2">${F('Name', `factors.${i}.name`, { rr: 1 })}${F('Starting value', `factors.${i}.start`, { num: 1 })}</div></div>`).join('') || '<p class="muted">No factors.</p>'}
-      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="factors" data-tpl="factor">+ Add factor</button></div>`;
+      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="factors" data-tpl="factor">+ Add factor</button>`);
 }
 function tabPlaces() {
-  return `<div class="sec"><h3>Home base</h3><p class="muted">Where every day starts and ends.</p>
-      ${F('Name', 'home.name')}${F('Description', 'home.description', { area: 1 })}</div>
-    <div class="sec"><h3>Town</h3><p class="muted">The hub for the shop and services.</p>
-      ${F('Name', 'town.name')}${F('Description', 'town.description', { area: 1 })}</div>
-    <div class="sec"><h3>Wild locations</h3><p class="muted">Places to explore. Ones not available from the start can be unlocked by an effect now, or bought in the shop later.</p>
-      ${G.wilds.map((w, i) => `<div class="item"><div class="ctop"><b>${esc(w.name)}</b>${xBtn('wilds', i, `Remove "${w.name}"?`)}</div>
+  const L = G.labels;
+  const home = `${F('Name', 'home.name', { rr: 1 })}${F('Description', 'home.description', { area: 1 })}
+      ${mediaBtn('Home screen image / video', 'home.media', 'screen')}
+      ${SUB('Menu options', `<p class="muted small">Rename the options shown at your base.</p>
+        <div class="grid2">${F('Explore', 'labels.explore', { rr: 1 })}${F('Town', 'labels.town')}${F('Rest', 'labels.rest', { rr: 1 })}${F('Backpack', 'labels.backpack', { rr: 1 })}${F('Handbook', 'labels.handbook', { rr: 1 })}${F('Sleep', 'labels.sleep')}</div>
+        ${F('Return home', 'labels.returnHome')}`)}
+      ${SUB(L.explore + ' screen', `<p class="muted small">The list of wild locations you pick from.</p>${mediaBtn('Image / video', 'screens.explore', 'screen')}`)}
+      ${SUB(L.backpack, `${mediaBtn('Image / video', 'screens.backpack', 'screen')}
+        <div class="grid2">${F('Weapons section', 'backpack.weapons')}${F('Armour section', 'backpack.armour')}${F('Consumables section', 'backpack.consumables')}${F('Miscellaneous section', 'backpack.misc')}</div>`)}
+      ${SUB(L.handbook, mediaBtn('Image / video', 'screens.handbook', 'screen'))}
+      ${SUB('New day screen', `<p class="muted small">Shown behind “Day N” each morning.</p>${mediaBtn('Image / video', 'screens.newDay', 'screen')}`)}`;
+  const town = `${F('Name', 'town.name', { rr: 1 })}${F('Description', 'town.description', { area: 1 })}${mediaBtn('Town screen image / video', 'town.media', 'screen')}`;
+  const wilds = `${G.wilds.map((w, i) => SECT('wild-' + w.id, w.name, '',
+        `<div class="ctop"><span class="muted small">${w.owned ? 'Available from the start' : `Locked · ${esc(w.price)} gold`}</span>${xBtn('wilds', i, `Remove "${w.name}"?`)}</div>
         ${F('Name', `wilds.${i}.name`, { rr: 1 })}
         ${F('Description', `wilds.${i}.description`, { area: 1 })}
+        ${mediaBtn('Image / video', `wilds.${i}.media`, 'screen')}
         ${CHK('Available from the start', `wilds.${i}.owned`)}
-        ${w.owned ? '' : F('Shop price (gold)', `wilds.${i}.price`, { num: 1 })}</div>`).join('') || '<p class="muted">No wild locations.</p>'}
-      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="wilds" data-tpl="wild">+ Add wild location</button></div>`;
+        ${w.owned ? '' : F('Shop price (gold)', `wilds.${i}.price`, { num: 1, rr: 1 })}`, 'item')).join('') || '<p class="muted">No wild locations.</p>'}
+      <button class="btn" style="margin-top:12px" data-act="addTo" data-path="wilds" data-tpl="wild">+ Add wild location</button>`;
+  return SECT('home', 'Home base', 'Where every day starts and ends.', home) +
+    SECT('town', 'Town', 'The hub for the shop and services.', town) +
+    SECT('wilds', 'Wild locations', 'Places to explore. Ones not available from the start can be unlocked by an effect now, or bought in the shop later.', wilds);
 }
 function tabMedia() {
   const items = [...MEDIA.values()].sort((a, b) => b.created - a.created);
@@ -832,27 +853,20 @@ function tabEvents() {
     }).join('') || '<p class="muted">No events yet.</p>'}
     <button class="btn gold" style="margin-top:12px" data-act="addTo" data-path="events" data-tpl="event">+ Add event</button></div>`;
 }
-function tabMenus() {
-  return `<div class="sec"><h3>Home menu</h3><p class="muted">Rename the options shown at your base.</p>
-      <div class="grid2">${F('Explore', 'labels.explore')}${F('Town', 'labels.town')}${F('Rest', 'labels.rest')}${F('Backpack', 'labels.backpack')}${F('Handbook', 'labels.handbook')}${F('Sleep', 'labels.sleep')}</div>
-      ${F('Return home', 'labels.returnHome')}</div>
-    <div class="sec"><h3>Backpack sections</h3>
-      <div class="grid2">${F('Weapons', 'backpack.weapons')}${F('Armour', 'backpack.armour')}${F('Consumables', 'backpack.consumables')}${F('Miscellaneous', 'backpack.misc')}</div></div>`;
-}
 function tabTime() {
   const t = G.time; const bad = [];
   if (!(t.dayStart >= 0 && t.dayStart < t.dayEnd && t.dayEnd <= 24)) bad.push('Day start must be before day end (hours 0–24).');
   if (!(t.sleepFrom >= t.dayStart && t.sleepFrom <= t.dayEnd)) bad.push('Sleep must open between day start and day end.');
-  return `<div class="sec"><h3>Daily clock</h3><p class="muted">Hours use a 24-hour clock: 6 = 6am, 20 = 8pm, 22 = 10pm.</p>
-      <div class="grid2">${F('Day starts (hour)', 'time.dayStart', { num: 1, rr: 1 })}${F('Day ends (hour)', 'time.dayEnd', { num: 1, rr: 1 })}</div>
+  return SECT('clock', 'Daily clock', 'Hours use a 24-hour clock: 6 = 6am, 20 = 8pm, 22 = 10pm.',
+      `<div class="grid2">${F('Day starts (hour)', 'time.dayStart', { num: 1, rr: 1 })}${F('Day ends (hour)', 'time.dayEnd', { num: 1, rr: 1 })}</div>
       ${F('Sleep allowed from (hour)', 'time.sleepFrom', { num: 1, rr: 1 })}
       <p class="muted small" style="margin:8px 0 0">At home past the day's end, the player goes to sleep automatically.</p>
-      ${bad.map(b => `<p class="warn">${esc(b)}</p>`).join('')}</div>
-    <div class="sec"><h3>${esc(G.labels.rest)}</h3><p class="muted">Resting at home takes 1 hour.</p>
-      <div class="grid2">${F(`${G.stats.s1.name} recovered`, 'rest.s1', { num: 1 })}${F(`${G.stats.s2.name} reduced`, 'rest.s2', { num: 1 })}</div></div>`;
+      ${bad.map(b => `<p class="warn">${esc(b)}</p>`).join('')}`) +
+    SECT('rest', G.labels.rest, 'Resting at home takes 1 hour.',
+      `<div class="grid2">${F(`${G.stats.s1.name} recovered`, 'rest.s1', { num: 1 })}${F(`${G.stats.s2.name} reduced`, 'rest.s2', { num: 1 })}</div>`);
 }
 function editorBody() {
-  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, menus: tabMenus, time: tabTime }[editTab] || tabGame)();
+  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, time: tabTime }[editTab] || tabGame)();
 }
 function renderEditor() {
   const scroll = window.scrollY;
@@ -898,12 +912,17 @@ app.addEventListener('change', async e => {
   }
   if (el.tagName === 'SELECT' || el.type === 'checkbox') onField(el);
 });
+app.addEventListener('toggle', e => {
+  const d = e.target; if (!d.dataset || !d.dataset.sec) return;
+  if (d.open) collapsed.delete(d.dataset.sec); else collapsed.add(d.dataset.sec);
+  try { localStorage.setItem('rpgCollapsed', JSON.stringify([...collapsed])); } catch (err) {}
+}, true);
 app.addEventListener('focusout', () => setTimeout(() => { if (pendingRR && !isTyping()) { pendingRR = false; rerender(); } }, 250));
 
 // ---- Editor actions ----
 async function pickMedia(path, kind) {
   const items = [...MEDIA.values()].filter(m => (kind === 'audio' ? m.kind === 'audio' : m.kind !== 'audio')).sort((a, b) => b.created - a.created);
-  const base = kind === 'audio' ? [['__keep', 'No sound']] : [['__keep', 'Keep previous'], ['none', 'None (clear)']];
+  const base = kind === 'audio' ? [['__keep', 'No sound']] : kind === 'screen' ? [['__keep', 'No image']] : [['__keep', 'Keep previous'], ['none', 'None (clear)']];
   const html = `<div class="row" style="margin-bottom:10px">${base.map(([v, l]) => `<button class="btn small" data-val="${v}">${l}</button>`).join('')}</div>
     <label class="btn gold">Import from phone<input type="file" hidden accept="${kind === 'audio' ? 'audio/*' : 'image/*,video/*'}"></label>
     <div class="mgrid">${items.map(m => `<button class="mcell" data-val="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span></button>`).join('') || '<p class="muted">No files yet.</p>'}</div>`;
@@ -1046,21 +1065,31 @@ function hud() {
     <div class="meter"><div class="lbl"><span>${esc(G.stats.s2.name)}</span><span>${esc(S.s2)} / ${esc(G.stats.s2.max)}</span></div><div class="bar"><i style="width:${s2p}%;background:var(--s2)"></i></div></div>
   </div>`;
 }
+// An image or looping (muted) video for a screen; empty string if none is set.
+function screenMedia(id, cls = 'pmedia') {
+  const m = id && MEDIA.get(id);
+  if (!m || m.kind === 'audio') return '';
+  const u = esc(murl(id));
+  return `<div class="${cls}">${m.kind === 'video' ? `<video src="${u}" autoplay loop muted playsinline></video>` : `<img src="${u}" alt="">`}</div>`;
+}
 function renderPlay(view) {
   if (!S) return;
   const L = G.labels;
-  let place = '', menu = '';
+  let place = '', menu = '', media = '';
   if (view === 'explore') {
     const owned = G.wilds.filter(w => S.ownedWilds.includes(w.id));
+    media = G.screens.explore;
     place = `<h2>${esc(L.explore)}</h2><p class="muted">Where will you go? Exploring takes 1 hour.</p>`;
-    menu = owned.map(w => `<button class="btn" data-act="goWild" data-id="${esc(w.id)}">${esc(w.name)}</button>`).join('') || '<p class="muted">You have no wild locations yet.</p>';
+    menu = owned.map(w => `<button class="btn" data-act="goWild" data-id="${esc(w.id)}">${MEDIA.get(w.media) && MEDIA.get(w.media).kind !== 'audio' ? thumbHTML(w.media) : ''}${esc(w.name)}</button>`).join('') || '<p class="muted">You have no wild locations yet.</p>';
     menu += `<button class="btn" data-act="pv" data-v="">${esc(L.returnHome)}</button>`;
   } else if (S.place === 'town') {
+    media = G.town.media;
     place = `<h2>${esc(G.town.name)}</h2>${G.town.description ? `<p class="muted">${esc(G.town.description)}</p>` : ''}`;
     menu = `<button class="btn" disabled>Shop <span class="k">step 4</span></button>
             <button class="btn" disabled>Factor reduction <span class="k">step 3</span></button>
             <button class="btn" data-act="leaveTown">${esc(L.returnHome)} <span class="k">+1 h</span></button>`;
   } else {
+    media = G.home.media;
     place = `<h2>${esc(G.home.name)}</h2>${G.home.description ? `<p class="muted">${esc(G.home.description)}</p>` : ''}`;
     menu = `<button class="btn" data-act="pv" data-v="explore">${esc(L.explore)}</button>
             <button class="btn" data-act="goTown">${esc(L.town)}</button>
@@ -1069,7 +1098,7 @@ function renderPlay(view) {
             <button class="btn" data-act="handbook">${esc(L.handbook)}</button>
             ${S.hour >= G.time.sleepFrom ? `<button class="btn gold" data-act="sleep">${esc(L.sleep)}</button>` : ''}`;
   }
-  app.innerHTML = `${hud()}<div class="place fade">${place}</div><div class="menu fade">${menu}</div>
+  app.innerHTML = `${hud()}<div class="place fade${screenMedia(media) ? ' hasm' : ''}">${screenMedia(media)}<div class="ptext">${place}</div></div><div class="menu fade">${menu}</div>
     <div class="foot"><button class="btn small" data-act="pause">☰ Menu</button></div>`;
 }
 
@@ -1094,15 +1123,15 @@ async function sleep(auto) {
 function dayIntro(then, sub) {
   const d = document.createElement('div');
   d.className = 'dayin';
-  d.innerHTML = `${sub ? `<p>${esc(sub)}</p>` : ''}<h1>Day ${esc(S.day)}</h1><p>${esc(fmtHour(S.hour))} · ${esc(G.home.name)}</p><p class="small" style="margin-top:28px">Tap to continue</p>`;
-  d.addEventListener('click', () => { d.remove(); then(); }, { once: true });
+  d.innerHTML = `${screenMedia(G.screens.newDay, 'dmedia')}${sub ? `<p>${esc(sub)}</p>` : ''}<h1>Day ${esc(S.day)}</h1><p>${esc(fmtHour(S.hour))} · ${esc(G.home.name)}</p><p class="small" style="margin-top:28px">Tap to continue</p>`;
+  d.addEventListener('click', () => { d.querySelectorAll('video').forEach(v => v.pause()); d.remove(); then(); }, { once: true });
   document.body.appendChild(d);
 }
 async function explore(id) {
   const w = G.wilds.find(x => x.id === id); if (!w) return;
   const happened = await runEvent('wild:' + id);
   if (!happened) {
-    await sheet({ title: w.name, html: `${w.description ? `<p>${esc(w.description)}</p>` : ''}<p class="muted">You explore for a while, but nothing happens. (Add events for this place in the editor's Events tab. Enemies come in step 3.)</p>`,
+    await sheet({ title: w.name, html: `${screenMedia(w.media, 'smedia')}${w.description ? `<p>${esc(w.description)}</p>` : ''}<p class="muted">You explore for a while, but nothing happens. (Add events for this place in the editor's Events tab. Enemies come in step 3.)</p>`,
       buttons: [{ label: G.labels.returnHome, cls: 'gold', value: 1 }] });
   }
   await passHours(1); await arriveHome();
@@ -1117,12 +1146,12 @@ async function rest() {
 async function goTown() { S.place = 'town'; await saveRun(); renderPlay(); await runEvent('town'); renderPlay(); }
 function backpack() {
   const B = G.backpack;
-  sheet({ title: G.labels.backpack, html: [B.weapons, B.armour, B.consumables, B.misc].map(c =>
+  sheet({ title: G.labels.backpack, html: screenMedia(G.screens.backpack, 'smedia') + [B.weapons, B.armour, B.consumables, B.misc].map(c =>
     `<div class="item"><h3>${esc(c)}</h3><p class="muted small" style="margin:4px 0 0">Empty.</p></div>`).join('') +
     `<p class="muted small">Items arrive in step 4.</p>`, buttons: [{ label: 'Close', value: 1 }] });
 }
 function handbook() {
-  sheet({ title: G.labels.handbook, html: `
+  sheet({ title: G.labels.handbook, html: `${screenMedia(G.screens.handbook, 'smedia')}
     <div class="item"><h3>Factors</h3>${G.factors.map(f => `<div class="row sb" style="margin-top:6px"><span>${esc(f.name)}</span><b>${esc(S.factors[f.id] ?? 0)}</b></div>`).join('') || '<p class="muted small">None.</p>'}</div>
     <div class="item"><h3>Progress</h3><div class="row sb" style="margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div></div>
     <div class="item"><h3>Skill tree</h3><p class="muted small" style="margin:4px 0 0">Coming in step 5.</p></div>

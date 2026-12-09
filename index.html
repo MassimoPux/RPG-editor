@@ -183,6 +183,30 @@ div.f{margin-top:10px}
 .cs-choices .btn.locked{opacity:.5}
 </style>
 
+<style>
+/* Step 2b: screen images and collapsible sections */
+details.sec,details.item{display:block}
+details>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:32px}
+details>summary::-webkit-details-marker{display:none}
+details>summary::after{content:"▾";margin-left:auto;color:var(--dim);font-size:16px;transition:transform .2s}
+details:not([open])>summary::after{transform:rotate(-90deg)}
+details.sec>summary h3,details.item>summary h3{margin:0;overflow-wrap:anywhere}
+details.item>summary h3{font-size:16px}
+.sbody{margin-top:6px}
+.sub{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}
+.sub h4{margin:0 0 4px;font-size:16px}
+.place{position:relative;overflow:hidden}
+.place.hasm{padding:0}
+.place.hasm .ptext{padding:14px 18px 18px}
+.pmedia{aspect-ratio:16/10;max-height:42vh;width:100%;background:#000}
+.pmedia img,.pmedia video,.smedia img,.smedia video{width:100%;height:100%;object-fit:cover;display:block}
+.smedia{aspect-ratio:16/9;max-height:34vh;border-radius:12px;overflow:hidden;background:#000;margin-bottom:12px}
+.dmedia{position:absolute;inset:0;z-index:-1}
+.dmedia img,.dmedia video{width:100%;height:100%;object-fit:cover;opacity:.45}
+.dayin{isolation:isolate}
+.menu .btn .th{width:36px;height:36px;margin-right:4px}
+</style>
+
 <script src="app.js"></script>
 </body>
 </html>
