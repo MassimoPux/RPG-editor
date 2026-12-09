@@ -298,12 +298,23 @@ function thumbHTML(id, cls = 'th') {
 }
 function stripRec(m) { const { url, turl, ...rest } = m; return rest; }
 
-function kindOf(f) {
+const AUDIO_EXT = /\.(mp3|m4a|wav|aac|ogg|oga|opus|caf|flac|aif|aiff)$/;
+function kindOf(f, hint) {
   const t = f.type || '', n = (f.name || '').toLowerCase();
+  if (hint === 'audio' && (AUDIO_EXT.test(n) || t.startsWith('audio') || /ogg/.test(t))) return 'audio';
   if (t.startsWith('image') || /\.(jpe?g|png|gif|webp|heic|heif)$/.test(n)) return 'image';
-  if (t.startsWith('video') || /\.(mp4|mov|m4v|webm)$/.test(n)) return 'video';
-  if (t.startsWith('audio') || /\.(mp3|m4a|wav|aac|ogg|caf)$/.test(n)) return 'audio';
+  if (t.startsWith('video') || /\.(mp4|mov|m4v)$/.test(n)) return 'video';
+  if (t.startsWith('audio') || /ogg/.test(t) || AUDIO_EXT.test(n)) return 'audio';
+  if (/\.webm$/.test(n)) return hint === 'audio' ? 'audio' : 'video';
   return null;
+}
+// iOS often gives .ogg files no type (or application/ogg); label them properly so they play.
+function audioBlob(f) {
+  const n = (f.name || '').toLowerCase();
+  if (f.type && f.type.startsWith('audio')) return f;
+  const type = /\.(ogg|oga)$/.test(n) || /ogg/.test(f.type) ? 'audio/ogg' : /\.opus$/.test(n) ? 'audio/ogg; codecs=opus'
+    : /\.wav$/.test(n) ? 'audio/wav' : /\.flac$/.test(n) ? 'audio/flac' : /\.mp3$/.test(n) ? 'audio/mpeg' : /\.(m4a|aac)$/.test(n) ? 'audio/mp4' : f.type;
+  return type ? new Blob([f], { type }) : f;
 }
 function loadImg(blob) {
   return new Promise((res, rej) => {
@@ -348,10 +359,11 @@ function videoInfo(file) {
     v.play().then(() => v.pause()).catch(() => {});
   });
 }
-async function processFile(f) {
-  const kind = kindOf(f);
+async function processFile(f, hint) {
+  const kind = kindOf(f, hint);
   if (!kind) throw new Error('Unsupported file');
   const rec = { id: uid(), gameId: G.id, kind, name: (f.name || kind).replace(/\.[^.]+$/, '').slice(0, 60) || kind, type: f.type, blob: f, thumb: null, w: 0, h: 0, created: Date.now() };
+  if (kind === 'audio') { rec.blob = audioBlob(f); rec.type = rec.blob.type; }
   if (kind === 'image' && !/gif/i.test(f.type)) {
     const r = await resizeImage(f, 2048, false);
     rec.blob = r.blob; rec.type = r.blob.type || f.type; rec.w = r.w; rec.h = r.h;
@@ -363,18 +375,18 @@ async function processFile(f) {
   rec.size = rec.blob.size;
   return rec;
 }
-async function importMedia(files, folder = '') {
+async function importMedia(files, folder = '', hint) {
   const ids = []; let i = 0, big = false;
   for (const f of files) {
     i++;
     toast(`Importing ${i} of ${files.length}…`, 60000);
     try {
-      const rec = await processFile(f);
+      const rec = await processFile(f, hint);
       rec.folder = folder || '';
       if (rec.size > 80 * 1048576) big = true;
       await DB.put('media', rec);
       MEDIA.set(rec.id, rec); ids.push(rec.id);
-    } catch (e) { toast(`Couldn't import ${f.name || 'a file'}`); }
+    } catch (e) { toast(`Couldn't import ${f.name || 'a file'}${e && e.message === 'Unsupported file' ? ' — not an image, video or sound' : ''}`); }
   }
   toast(ids.length ? `Imported ${ids.length} file${ids.length > 1 ? 's' : ''}${big ? ' — one is very large, consider a shorter clip' : ''}` : 'Nothing imported', big ? 5000 : 2600);
   return ids;
@@ -910,7 +922,7 @@ function tabMedia() {
       <nav class="crumbs">${crumbs.map(([id, n], i) => i === crumbs.length - 1 ? `<b>${esc(n)}</b>` : `<button data-act="mfolder" data-id="${esc(id)}">${esc(n)}</button><span>›</span>`).join('')}</nav>
       <div class="grid2" style="margin-top:10px">
         <label class="btn gold">+ Photos &amp; videos<input type="file" hidden accept="image/*,video/*" multiple data-mimport></label>
-        <label class="btn">+ Sounds<input type="file" hidden accept="audio/*" multiple data-mimport></label>
+        <label class="btn">+ Sounds<input type="file" hidden multiple data-mimport="audio"></label>
         <button class="btn" data-act="newFolder">+ Folder</button>
         <button class="btn" data-act="${mSel ? 'mselCancel' : 'mselStart'}">${mSel ? 'Cancel select' : 'Select files'}</button>
       </div>
@@ -1193,7 +1205,7 @@ app.addEventListener('change', async e => {
     const files = [...el.files]; el.value = '';
     if (!files.length) return;
     if (el.dataset.gameimport !== undefined) return importGameFile(files[0]);
-    if (el.dataset.mimport !== undefined) { await importMedia(files, mediaFolder); rerender(); }
+    if (el.dataset.mimport !== undefined) { await importMedia(files, mediaFolder, el.dataset.mimport || undefined); rerender(); }
     return;
   }
   if (el.tagName === 'SELECT' || el.type === 'checkbox') onField(el);
@@ -1220,14 +1232,14 @@ async function pickMedia(path, kind) {
     const html = `<div class="row" style="margin-bottom:10px">${base.map(([v, l]) => `<button class="btn small" data-val="${v}">${l}</button>`).join('')}</div>
       <nav class="crumbs">${crumbs.map(([id, n], i) => i === crumbs.length - 1 ? `<b>${esc(n)}</b>` : `<button data-val="nav:${esc(id)}">${esc(n)}</button><span>›</span>`).join('')}</nav>
       ${here ? `<button class="btn gold" style="margin-top:10px" data-val="folder:${esc(here.id)}">🎲 Random from “${esc(here.name)}” (${mediaInFolder(here.id, k).length})</button>` : ''}
-      <label class="btn" style="margin-top:10px">Import from phone into ${here ? '“' + esc(here.name) + '”' : 'Library'}<input type="file" hidden accept="${kind === 'audio' ? 'audio/*' : 'image/*,video/*'}"></label>
+      <label class="btn" style="margin-top:10px">Import from phone into ${here ? '“' + esc(here.name) + '”' : 'Library'}<input type="file" hidden${kind === 'audio' ? '' : ' accept="image/*,video/*"'}></label>
       ${subs.length ? `<div class="mgrid">${subs.map(f => `<button class="mcell" data-val="nav:${esc(f.id)}"><span class="th ph fold">📁</span><span>${esc(f.name)}</span><span class="cnt">${mediaInFolder(f.id, k).length}</span></button>`).join('')}</div>` : ''}
       <div class="mgrid">${items.map(m => `<button class="mcell${m.id === cur ? ' on' : ''}" data-val="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span></button>`).join('') || (subs.length ? '' : '<p class="muted">Nothing here yet.</p>')}</div>
       <p class="muted small">Tip: open a folder and choose 🎲 to have the game pick a random file from it (including its subfolders) each time.</p>`;
     const v = await sheet({ title: kind === 'audio' ? 'Choose a sound' : 'Choose an image or video', html, buttons: [{ label: 'Cancel', value: null }],
       mount: (scrim, close) => scrim.querySelector('input[type=file]').addEventListener('change', async e => {
         const files = [...e.target.files]; if (!files.length) return;
-        const ids = await importMedia(files, folder); close(ids[0] || null);
+        const ids = await importMedia(files, folder, kind === 'audio' ? 'audio' : undefined); close(ids[0] || null);
       }) });
     if (v === null || v === undefined) return;
     if (v.startsWith('nav:')) { folder = v.slice(4); continue; }
