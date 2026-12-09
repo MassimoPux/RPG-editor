@@ -106,6 +106,7 @@ function defaultGame(name) {
     battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '' },
     enemies: [],
     openingCutscene: '',
+    folders: [],
     cutscenes: [],
     events: [],
   };
@@ -214,7 +215,7 @@ function normEnemy(e) {
   return e;
 }
 let G = null, S = null;
-let editTab = 'game', editCs = null, editEnemy = null;
+let editTab = 'game', editCs = null, editEnemy = null, mediaFolder = '', mSel = null;
 let saveTimer = null;
 
 function setStatus(txt, ok) { const el = document.getElementById('status'); if (el) { el.textContent = txt; el.className = 'status' + (ok ? ' ok' : ''); } }
@@ -352,13 +353,14 @@ async function processFile(f) {
   rec.size = rec.blob.size;
   return rec;
 }
-async function importMedia(files) {
+async function importMedia(files, folder = '') {
   const ids = []; let i = 0, big = false;
   for (const f of files) {
     i++;
     toast(`Importing ${i} of ${files.length}…`, 60000);
     try {
       const rec = await processFile(f);
+      rec.folder = folder || '';
       if (rec.size > 80 * 1048576) big = true;
       await DB.put('media', rec);
       MEDIA.set(rec.id, rec); ids.push(rec.id);
@@ -368,6 +370,43 @@ async function importMedia(files) {
   return ids;
 }
 const mediaInUse = id => JSON.stringify(G).includes(id);
+
+// ---- Folders + random picks ----
+const isFolderRef = v => typeof v === 'string' && v.startsWith('folder:');
+const folderById = id => G.folders.find(f => f.id === id);
+function folderTree(fid) {
+  const out = new Set([fid || '']);
+  for (let added = true; added;) { added = false; for (const f of G.folders) if (out.has(f.parent || '') && !out.has(f.id)) { out.add(f.id); added = true; } }
+  return out;
+}
+function folderPath(fid) {
+  const names = []; let f = folderById(fid), guard = 0;
+  while (f && guard++ < 50) { names.unshift(f.name); f = folderById(f.parent); }
+  return names;
+}
+const kindOk = (m, kind) => (kind === 'audio' ? m.kind === 'audio' : m.kind !== 'audio');
+function mediaInFolder(fid, kind, deep = true) {
+  const tree = deep ? folderTree(fid) : new Set([fid || '']);
+  return [...MEDIA.values()].filter(m => tree.has(m.folder || '') && (!kind || kindOk(m, kind)));
+}
+// Turn a stored value into an actual media id: folder references pick a random file each time.
+function pickFrom(v, kind = 'visual') {
+  if (!isFolderRef(v)) return v;
+  const list = mediaInFolder(v.slice(7), kind);
+  return list.length ? list[Math.floor(Math.random() * list.length)].id : '';
+}
+// Same, but stays the same for one visit to a screen (so redraws don't flicker).
+const RES = new Map();
+function stablePick(v, kind = 'visual') {
+  if (!isFolderRef(v)) return v;
+  const k = `${v}|${S ? [S.day, S.hour, S.place].join('|') : ''}`;
+  if (!RES.has(k)) { if (RES.size > 200) RES.clear(); RES.set(k, pickFrom(v, kind)); }
+  return RES.get(k);
+}
+function refThumb(v, fallback) {
+  if (isFolderRef(v)) return '<span class="th ph">🎲</span>';
+  return MEDIA.get(v) && MEDIA.get(v).kind !== 'audio' ? thumbHTML(v) : fallback;
+}
 
 // Base64 helpers for export/import
 function blobToB64(b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(b); }); }
@@ -457,7 +496,7 @@ function playCutscene(id, st, opts = {}) {
 
     function setMedia(m) {
       if (m === '' || m === undefined) return;
-      const target = m === 'none' ? null : m;
+      const target = m === 'none' ? null : pickFrom(m, 'visual') || null;
       if (target === cur) return;
       cur = target;
       mediaEl.querySelectorAll('video').forEach(v => v.pause());
@@ -477,6 +516,7 @@ function playCutscene(id, st, opts = {}) {
       v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
     }
     function sound(id) {
+      id = pickFrom(id, 'audio');
       if (!id || skipping || !MEDIA.get(id)) return;
       try { new Audio(murl(id)).play().catch(() => {}); } catch (e) {}
     }
@@ -743,7 +783,8 @@ function effectsUI(path, title = 'Effects') {
 function mediaBtn(label, path, kind) {
   const v = getPath(G, path) || '';
   let inner;
-  if (!v) inner = kind === 'audio' ? `<span class="th ph">—</span><span>No sound</span>`
+  if (isFolderRef(v)) inner = `<span class="th ph">🎲</span><span>Random from “${esc(folderPath(v.slice(7)).join(' › ') || 'Library')}”</span>`;
+  else if (!v) inner = kind === 'audio' ? `<span class="th ph">—</span><span>No sound</span>`
     : kind === 'screen' ? `<span class="th ph">∅</span><span>No image</span>`
     : `<span class="th ph">↺</span><span>Keep previous</span>`;
   else if (v === 'none') inner = `<span class="th ph">∅</span><span>None (clear)</span>`;
@@ -772,6 +813,7 @@ const datalists = () => `<datalist id="flagList">${collect('flag').map(f => `<op
 async function openEditor(id) {
   const g = await DB.get('games', id); if (!g) return showLauncher();
   G = normalise(g);
+  mediaFolder = ''; mSel = null;
   await loadMedia(G.id);
   renderEditor();
 }
@@ -835,15 +877,47 @@ function tabPlaces() {
     SECT('wilds', 'Wild locations', 'Places to explore. Ones not available from the start can be unlocked by an effect now, or bought in the shop later.', wilds);
 }
 function tabMedia() {
-  const items = [...MEDIA.values()].sort((a, b) => b.created - a.created);
-  const total = items.reduce((s, m) => s + (m.size || 0), 0);
-  return `<div class="sec"><h3>Media library</h3><p class="muted">Images, looping videos and sounds for this game. Files are copied into the app, so deleting them from your camera roll is fine.</p>
-      <div class="grid2">
+  if (mediaFolder && !folderById(mediaFolder)) mediaFolder = '';
+  const crumbs = [['', 'Library']]; { let f = folderById(mediaFolder); const chain = []; while (f) { chain.unshift([f.id, f.name]); f = folderById(f.parent); } crumbs.push(...chain); }
+  const subs = G.folders.filter(f => (f.parent || '') === mediaFolder).sort((x, y) => x.name.localeCompare(y.name));
+  const items = mediaInFolder(mediaFolder, null, false).sort((x, y) => x.name.localeCompare(y.name));
+  const all = [...MEDIA.values()], total = all.reduce((t, m) => t + (m.size || 0), 0);
+  return `<div class="sec"><h3>Media library</h3>
+      <p class="muted small" style="margin:4px 0 8px">${all.length} file${all.length === 1 ? '' : 's'} · ${fmtSize(total)}. Files are copied into the app, so deleting them from your camera roll is fine.</p>
+      <nav class="crumbs">${crumbs.map(([id, n], i) => i === crumbs.length - 1 ? `<b>${esc(n)}</b>` : `<button data-act="mfolder" data-id="${esc(id)}">${esc(n)}</button><span>›</span>`).join('')}</nav>
+      <div class="grid2" style="margin-top:10px">
         <label class="btn gold">+ Photos &amp; videos<input type="file" hidden accept="image/*,video/*" multiple data-mimport></label>
         <label class="btn">+ Sounds<input type="file" hidden accept="audio/*" multiple data-mimport></label>
+        <button class="btn" data-act="newFolder">+ Folder</button>
+        <button class="btn" data-act="${mSel ? 'mselCancel' : 'mselStart'}">${mSel ? 'Cancel select' : 'Select files'}</button>
       </div>
-      <p class="muted small">Sounds come from the Files app (e.g. voice memos saved to Files). ${items.length} file${items.length === 1 ? '' : 's'} · ${fmtSize(total)}</p>
-      <div class="mgrid">${items.map(m => `<button class="mcell" data-act="mediaInfo" data-id="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span></button>`).join('') || '<p class="muted">No media yet.</p>'}</div></div>`;
+      ${mediaFolder ? `<div class="row" style="margin-top:8px"><button class="btn small" data-act="renFolder">Rename folder</button><button class="btn small" data-act="moveFolder">Move folder</button><button class="btn small danger" data-act="delFolder">Delete folder</button></div>` : ''}
+      <p class="muted small" style="margin:10px 0 0">Sounds come from the Files app. New files go into the folder you're in.</p>
+      ${subs.length ? `<div class="mgrid">${subs.map(f => `<button class="mcell" data-act="mfolder" data-id="${esc(f.id)}"><span class="th ph fold">📁</span><span>${esc(f.name)}</span><span class="cnt">${mediaInFolder(f.id).length}</span></button>`).join('')}</div>` : ''}
+      <div class="mgrid">${items.map(m => `<button class="mcell${mSel && mSel.has(m.id) ? ' on' : ''}" data-act="${mSel ? 'msel' : 'mediaInfo'}" data-id="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span>${mSel ? `<i class="tick">${mSel.has(m.id) ? '✓' : ''}</i>` : ''}</button>`).join('') || (subs.length ? '' : '<p class="muted">This folder is empty.</p>')}</div>
+    </div>
+    ${mSel ? `<div class="selbar"><span>${mSel.size} selected</span><button class="btn small" data-act="mselAll">All</button><button class="btn small gold" data-act="mselMove" ${mSel.size ? '' : 'disabled'}>Move</button><button class="btn small danger" data-act="mselDel" ${mSel.size ? '' : 'disabled'}>Delete</button></div>` : ''}`;
+}
+async function chooseFolder(title, exclude = new Set()) {
+  const rows = [];
+  const walk = (parent, depth) => G.folders.filter(f => (f.parent || '') === parent).sort((x, y) => x.name.localeCompare(y.name))
+    .forEach(f => { if (exclude.has(f.id)) return; rows.push([f.id, f.name, depth]); walk(f.id, depth + 1); });
+  walk('', 1);
+  const v = await sheet({ title, html: `<div class="flist"><button class="mbtn" data-val="f:"><span class="th ph">🏠</span><span>Library (top level)</span></button>${
+    rows.map(([id, n, d]) => `<button class="mbtn" style="margin-left:${d * 14}px;width:calc(100% - ${d * 14}px)" data-val="f:${esc(id)}"><span class="th ph">📁</span><span>${esc(n)}</span></button>`).join('')}</div>`,
+    buttons: [{ label: 'Cancel', value: null }] });
+  return v === null || v === undefined ? null : v.slice(2);
+}
+async function moveMedia(ids, folder) {
+  for (const id of ids) { const m = MEDIA.get(id); if (!m) continue; m.folder = folder; await DB.put('media', stripRec(m)); }
+}
+async function deleteMedia(ids) {
+  for (const id of ids) {
+    const m = MEDIA.get(id); if (!m) continue;
+    await DB.del('media', id);
+    if (m.url) URL.revokeObjectURL(m.url); if (m.turl) URL.revokeObjectURL(m.turl);
+    MEDIA.delete(id);
+  }
 }
 function tabCutscenes() {
   if (editCs) return csDetail();
@@ -919,7 +993,7 @@ function tabBattle() {
 function tabEnemies() {
   if (editEnemy) return enemyDetail();
   return `<div class="sec"><h3>Enemies</h3><p class="muted">Add enemies here, then place them in wild locations (Places tab) as normal enemies or bosses.</p>
-    ${G.enemies.map(e => `<div class="item"><div class="row sb">${MEDIA.get(e.media) ? thumbHTML(e.media) : '<span class="th ph">⚔</span>'}
+    ${G.enemies.map(e => `<div class="item"><div class="row sb">${refThumb(e.media, '<span class="th ph">⚔</span>')}
       <div style="flex:1"><b>${esc(e.name)}</b><div class="muted small">${esc(e.hp)} HP · ${e.phases.length} phase${e.phases.length === 1 ? '' : 's'}</div></div>
       <button class="btn small" data-act="testBattle" data-id="${esc(e.id)}" aria-label="Test battle">⚔</button>
       <button class="btn small gold" data-act="openEnemy" data-id="${esc(e.id)}">Edit</button></div></div>`).join('') || '<p class="muted">No enemies yet.</p>'}
@@ -1068,7 +1142,7 @@ app.addEventListener('change', async e => {
     const files = [...el.files]; el.value = '';
     if (!files.length) return;
     if (el.dataset.gameimport !== undefined) return importGameFile(files[0]);
-    if (el.dataset.mimport !== undefined) { await importMedia(files); rerender(); }
+    if (el.dataset.mimport !== undefined) { await importMedia(files, mediaFolder); rerender(); }
     return;
   }
   if (el.tagName === 'SELECT' || el.type === 'checkbox') onField(el);
@@ -1082,18 +1156,32 @@ app.addEventListener('focusout', () => setTimeout(() => { if (pendingRR && !isTy
 
 // ---- Editor actions ----
 async function pickMedia(path, kind) {
-  const items = [...MEDIA.values()].filter(m => (kind === 'audio' ? m.kind === 'audio' : m.kind !== 'audio')).sort((a, b) => b.created - a.created);
-  const base = kind === 'audio' ? [['__keep', 'No sound']] : kind === 'screen' ? [['__keep', 'No image']] : [['__keep', 'Keep previous'], ['none', 'None (clear)']];
-  const html = `<div class="row" style="margin-bottom:10px">${base.map(([v, l]) => `<button class="btn small" data-val="${v}">${l}</button>`).join('')}</div>
-    <label class="btn gold">Import from phone<input type="file" hidden accept="${kind === 'audio' ? 'audio/*' : 'image/*,video/*'}"></label>
-    <div class="mgrid">${items.map(m => `<button class="mcell" data-val="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span></button>`).join('') || '<p class="muted">No files yet.</p>'}</div>`;
-  const v = await sheet({ title: kind === 'audio' ? 'Choose a sound' : 'Choose an image or video', html, buttons: [{ label: 'Cancel', value: null }],
-    mount: (scrim, close) => scrim.querySelector('input[type=file]').addEventListener('change', async e => {
-      const files = [...e.target.files]; if (!files.length) return;
-      const ids = await importMedia(files); close(ids[0] || null);
-    }) });
-  if (v === null || v === undefined) return;
-  setPath(G, path, v === '__keep' ? '' : v); scheduleSave(); rerender();
+  const cur = getPath(G, path) || '';
+  let folder = isFolderRef(cur) ? (folderById(cur.slice(7)) || {}).parent || '' : (MEDIA.get(cur) || {}).folder || '';
+  if (folder && !folderById(folder)) folder = '';
+  const k = kind === 'audio' ? 'audio' : 'visual';
+  for (;;) {
+    const base = kind === 'audio' ? [['__keep', 'No sound']] : kind === 'screen' ? [['__keep', 'No image']] : [['__keep', 'Keep previous'], ['none', 'None (clear)']];
+    const crumbs = [['', 'Library']]; { let f = folderById(folder); const chain = []; while (f) { chain.unshift([f.id, f.name]); f = folderById(f.parent); } crumbs.push(...chain); }
+    const subs = G.folders.filter(f => (f.parent || '') === folder).sort((x, y) => x.name.localeCompare(y.name));
+    const items = mediaInFolder(folder, k, false).sort((x, y) => x.name.localeCompare(y.name));
+    const here = folderById(folder);
+    const html = `<div class="row" style="margin-bottom:10px">${base.map(([v, l]) => `<button class="btn small" data-val="${v}">${l}</button>`).join('')}</div>
+      <nav class="crumbs">${crumbs.map(([id, n], i) => i === crumbs.length - 1 ? `<b>${esc(n)}</b>` : `<button data-val="nav:${esc(id)}">${esc(n)}</button><span>›</span>`).join('')}</nav>
+      ${here ? `<button class="btn gold" style="margin-top:10px" data-val="folder:${esc(here.id)}">🎲 Random from “${esc(here.name)}” (${mediaInFolder(here.id, k).length})</button>` : ''}
+      <label class="btn" style="margin-top:10px">Import from phone into ${here ? '“' + esc(here.name) + '”' : 'Library'}<input type="file" hidden accept="${kind === 'audio' ? 'audio/*' : 'image/*,video/*'}"></label>
+      ${subs.length ? `<div class="mgrid">${subs.map(f => `<button class="mcell" data-val="nav:${esc(f.id)}"><span class="th ph fold">📁</span><span>${esc(f.name)}</span><span class="cnt">${mediaInFolder(f.id, k).length}</span></button>`).join('')}</div>` : ''}
+      <div class="mgrid">${items.map(m => `<button class="mcell${m.id === cur ? ' on' : ''}" data-val="${esc(m.id)}">${thumbHTML(m.id)}<span>${esc(m.name)}</span></button>`).join('') || (subs.length ? '' : '<p class="muted">Nothing here yet.</p>')}</div>
+      <p class="muted small">Tip: open a folder and choose 🎲 to have the game pick a random file from it (including its subfolders) each time.</p>`;
+    const v = await sheet({ title: kind === 'audio' ? 'Choose a sound' : 'Choose an image or video', html, buttons: [{ label: 'Cancel', value: null }],
+      mount: (scrim, close) => scrim.querySelector('input[type=file]').addEventListener('change', async e => {
+        const files = [...e.target.files]; if (!files.length) return;
+        const ids = await importMedia(files, folder); close(ids[0] || null);
+      }) });
+    if (v === null || v === undefined) return;
+    if (v.startsWith('nav:')) { folder = v.slice(4); continue; }
+    setPath(G, path, v === '__keep' ? '' : v); scheduleSave(); return rerender();
+  }
 }
 async function mediaInfo(id) {
   const m = MEDIA.get(id); if (!m) return;
@@ -1103,8 +1191,11 @@ async function mediaInfo(id) {
     : `<audio controls src="${esc(u)}" style="width:100%"></audio>`;
   const used = mediaInUse(id);
   const c = await sheet({ title: m.name, html: `${prev}<p class="muted small">${esc(m.kind)} · ${fmtSize(m.size)}${m.w ? ` · ${m.w}×${m.h}` : ''}${used ? ' · in use' : ''}</p>`,
-    buttons: [{ label: 'Rename', value: 'ren' }, { label: 'Delete', cls: 'danger', value: 'del' }, { label: 'Close', value: null }] });
-  if (c === 'ren') {
+    buttons: [{ label: 'Rename', value: 'ren' }, { label: 'Move to folder', value: 'move' }, { label: 'Delete', cls: 'danger', value: 'del' }, { label: 'Close', value: null }] });
+  if (c === 'move') {
+    const f = await chooseFolder('Move to…'); if (f === null) return;
+    await moveMedia([id], f); rerender();
+  } else if (c === 'ren') {
     const n = await askText('Rename', m.name); if (!n) return;
     m.name = n; await DB.put('media', stripRec(m)); rerender();
   } else if (c === 'del') {
@@ -1228,6 +1319,7 @@ function hud(st = S) {
 }
 // An image or looping (muted) video for a screen; empty string if none is set.
 function screenMedia(id, cls = 'pmedia') {
+  id = stablePick(id, 'visual');
   const m = id && MEDIA.get(id);
   if (!m || m.kind === 'audio') return '';
   const u = esc(murl(id));
@@ -1241,7 +1333,7 @@ function renderPlay(view) {
     const owned = G.wilds.filter(w => S.ownedWilds.includes(w.id));
     media = G.screens.explore;
     place = `<h2>${esc(L.explore)}</h2><p class="muted">Where will you go? Exploring takes 1 hour.</p>`;
-    menu = owned.map(w => `<button class="btn" data-act="goWild" data-id="${esc(w.id)}">${MEDIA.get(w.media) && MEDIA.get(w.media).kind !== 'audio' ? thumbHTML(w.media) : ''}${esc(w.name)}</button>`).join('') || '<p class="muted">You have no wild locations yet.</p>';
+    menu = owned.map(w => `<button class="btn" data-act="goWild" data-id="${esc(w.id)}">${refThumb(stablePick(w.media), '')}${esc(w.name)}</button>`).join('') || '<p class="muted">You have no wild locations yet.</p>';
     menu += `<button class="btn" data-act="pv" data-v="">${esc(L.returnHome)}</button>`;
   } else if (S.place === 'town') {
     media = G.town.media;
@@ -1336,7 +1428,7 @@ function runBattle(enemyId, st, opts = {}) {
   if (!e || !e.phases.length) { toast('This enemy is not set up yet'); return Promise.resolve('flee'); }
   st.encountered = st.encountered || {}; st.kills = st.kills || {}; st.trophies = st.trophies || [];
   st.encountered[e.id] = true;
-  const B = BATTLE = { enemy: e, st, pi: 0, hp: num(e.hp, 1), turn: 1, last: '', fired: new Set(), defending: false, flash: '', shown: null, boss: !!opts.boss, preview: !!opts.preview, onAct: null, onNext: null };
+  const B = BATTLE = { enemy: e, st, pi: 0, hp: num(e.hp, 1), turn: 1, last: '', fired: new Set(), defending: false, flash: '', shown: null, baseMedia: pickFrom(e.media), phaseMedia: '', boss: !!opts.boss, preview: !!opts.preview, onAct: null, onNext: null };
   const max1 = G.stats.s1.max, max2 = G.stats.s2.max;
   const phase = () => e.phases[B.pi] || e.phases[0];
 
@@ -1357,7 +1449,7 @@ function runBattle(enemyId, st, opts = {}) {
     app.querySelector('#bhp').style.width = pct + '%';
     app.querySelector('#bhpt').textContent = `${Math.max(0, B.hp)} / ${num(e.hp, 1)} HP`;
     app.querySelector('#bphase').textContent = e.phases.length > 1 ? phase().name : '';
-    const m = B.flash || phase().media || e.media;
+    const m = B.flash || B.phaseMedia || B.baseMedia;
     if (m !== B.shown) { B.shown = m; stage.querySelectorAll('video').forEach(v => v.pause()); stage.innerHTML = screenMedia(m, 'fmedia') || `<div class="fmedia none">⚔</div>`; }
   }
   const say = text => new Promise(res => {
@@ -1370,7 +1462,7 @@ function runBattle(enemyId, st, opts = {}) {
   async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
 
   async function enterPhase(i, first) {
-    B.pi = i; refresh();
+    B.pi = i; B.phaseMedia = pickFrom(phase().media); refresh();
     const ph = phase();
     if (!first && !findCs(ph.introCutscene)) await say(`${e.name} changes… (${ph.name})`);
     await play(ph.introCutscene);
@@ -1453,7 +1545,7 @@ function runBattle(enemyId, st, opts = {}) {
     if (B.defending) amt = amt / 2;
     amt = Math.max(0, Math.round(amt));
     if (t2) st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
-    B.flash = a.media || ''; refresh(); sound(a.sound);
+    B.flash = pickFrom(a.media) || ''; refresh(); sound(pickFrom(a.sound, 'audio'));
     const statName = t2 ? G.stats.s2.name : G.stats.s1.name;
     await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
     await effects(a.effects);
@@ -1475,7 +1567,7 @@ function runBattle(enemyId, st, opts = {}) {
         if (act === 'backpack') { await sheet({ title: G.labels.backpack, html: `${screenMedia(G.screens.backpack, 'smedia')}<p class="muted">Weapons, armour and consumables arrive in step 4. Opening the backpack doesn't use your turn.</p>`, buttons: [{ label: 'Close', value: 1 }] }); continue; }
         if (act === 'attack') {
           const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
-          B.hp = Math.max(0, B.hp - dmg); B.flash = e.hurtMedia || ''; refresh();
+          B.hp = Math.max(0, B.hp - dmg); B.flash = pickFrom(e.hurtMedia) || ''; refresh();
           await say(`You attack ${e.name} for ${dmg} damage.`);
           B.flash = ''; refresh();
         } else if (act === 'defend') {
@@ -1548,7 +1640,10 @@ function backpack() {
 }
 function enemyMediaIds(e) {
   const out = new Set();
-  const add = id => { const m = id && MEDIA.get(id); if (m && m.kind !== 'audio') out.add(id); };
+  const add = id => {
+    if (isFolderRef(id)) { mediaInFolder(id.slice(7), 'visual').forEach(m => out.add(m.id)); return; }
+    const m = id && MEDIA.get(id); if (m && m.kind !== 'audio') out.add(id);
+  };
   const addCs = id => { const c = findCs(id); if (c) c.steps.forEach(st => add(st.media)); };
   add(e.media); add(e.hurtMedia); addCs(e.introCutscene); addCs(e.victoryCutscene); addCs(e.loss.cutscene); addCs(e.loss.defeatCutscene);
   e.phases.forEach(p => { add(p.media); addCs(p.introCutscene); p.attacks.forEach(a => { add(a.media); addCs(a.cutscene); }); });
@@ -1574,7 +1669,7 @@ async function handbook() {
     <div class="item"><h3>Progress</h3><div class="row sb" style="margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div>
       <div class="row sb" style="margin-top:6px"><span>${esc(G.terms.trophies)}</span><b>${esc((S.trophies || []).length)}</b></div></div>
     <div class="item"><h3>Skill tree</h3><p class="muted small" style="margin:4px 0 0">Coming in step 5.</p></div>
-    <div class="item"><h3>Enemies</h3>${seen.map(e => `<button class="mbtn" style="margin-top:8px" data-val="${esc(e.id)}">${MEDIA.get(e.media) ? thumbHTML(e.media) : '<span class="th ph">⚔</span>'}<span>${esc(e.name)}</span></button>`).join('') || '<p class="muted small" style="margin:4px 0 0">None encountered yet.</p>'}</div>`,
+    <div class="item"><h3>Enemies</h3>${seen.map(e => `<button class="mbtn" style="margin-top:8px" data-val="${esc(e.id)}">${refThumb(stablePick(e.media), '<span class="th ph">⚔</span>')}<span>${esc(e.name)}</span></button>`).join('') || '<p class="muted small" style="margin:4px 0 0">None encountered yet.</p>'}</div>`,
     buttons: [{ label: 'Close', value: null }] });
   if (v) { const e = enemyById(v); if (e) { await enemyInfo(e); return handbook(); } }
 }
@@ -1606,7 +1701,7 @@ app.addEventListener('click', async e => {
     case 'play': return openPlay(id);
     case 'more': return moreMenu(id);
     // editor
-    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; window.scrollTo(0, 0); return renderEditor();
+    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; mSel = null; window.scrollTo(0, 0); return renderEditor();
     case 'playThis': await flushSave(); return openPlay(G.id);
     case 'addTo': getPath(G, path).push(tpl(b.dataset.tpl)); scheduleSave(); return rerender();
     case 'delAt': {
@@ -1621,6 +1716,32 @@ app.addEventListener('click', async e => {
     case 'dupAt': { const arr = getPath(G, path); arr.splice(i + 1, 0, reId(clone(arr[i]))); scheduleSave(); return rerender(); }
     case 'pickMedia': return pickMedia(path, b.dataset.kind);
     case 'mediaInfo': return mediaInfo(id);
+    case 'mfolder': mediaFolder = id || ''; mSel = null; window.scrollTo(0, 0); return rerender();
+    case 'newFolder': { const n = await askText('New folder', ''); if (!n) return; G.folders.push({ id: uid(), name: n, parent: mediaFolder }); scheduleSave(); return rerender(); }
+    case 'renFolder': { const f = folderById(mediaFolder); const n = await askText('Rename folder', f.name); if (!n) return; f.name = n; scheduleSave(); return rerender(); }
+    case 'moveFolder': {
+      const f = folderById(mediaFolder); const to = await chooseFolder(`Move “${f.name}” into…`, folderTree(f.id));
+      if (to === null) return; f.parent = to; scheduleSave(); return rerender();
+    }
+    case 'delFolder': {
+      const f = folderById(mediaFolder);
+      const used = JSON.stringify(G).includes('folder:' + f.id);
+      if (!(await ask(`Delete folder “${f.name}”?`, `Its files and subfolders move up a level, nothing is deleted.${used ? ' Some things pick randomly from this folder; they will show nothing.' : ''}`, 'Delete folder', 'danger'))) return;
+      const up = f.parent || '';
+      G.folders.forEach(x => { if ((x.parent || '') === f.id) x.parent = up; });
+      await moveMedia(mediaInFolder(f.id, null, false).map(m => m.id), up);
+      G.folders = G.folders.filter(x => x.id !== f.id); mediaFolder = up; scheduleSave(); return rerender();
+    }
+    case 'mselStart': mSel = new Set(); return rerender();
+    case 'mselCancel': mSel = null; return rerender();
+    case 'msel': if (mSel.has(id)) mSel.delete(id); else mSel.add(id); return rerender();
+    case 'mselAll': mediaInFolder(mediaFolder, null, false).forEach(m => mSel.add(m.id)); return rerender();
+    case 'mselMove': { const f = await chooseFolder(`Move ${mSel.size} file${mSel.size === 1 ? '' : 's'} to…`); if (f === null) return; await moveMedia([...mSel], f); mSel = null; return rerender(); }
+    case 'mselDel': {
+      const used = [...mSel].some(mediaInUse);
+      if (!(await ask(`Delete ${mSel.size} file${mSel.size === 1 ? '' : 's'}?`, used ? 'Some are used in this game; those places will show nothing.' : 'They will be removed from the app.', 'Delete', 'danger'))) return;
+      await deleteMedia([...mSel]); mSel = null; return rerender();
+    }
     case 'newCs': { const c = newCutscene(); editCs = c.id; window.scrollTo(0, 0); return rerender(); }
     case 'newCsFor': { const ev = G.events[i]; const c = newCutscene(ev.name); ev.cutscene = c.id; editTab = 'cutscenes'; editCs = c.id; window.scrollTo(0, 0); return rerender(); }
     case 'openCs': editTab = 'cutscenes'; editCs = id; window.scrollTo(0, 0); return rerender();

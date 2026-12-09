@@ -236,6 +236,22 @@ details.item>summary h3{font-size:16px}
 .chip[aria-pressed=true]{background:var(--gold);color:#2a1a00;border-color:transparent}
 </style>
 
+<style>
+/* Media folders */
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:15px}
+.crumbs button{color:var(--gold);font-weight:600;min-height:36px;padding:0 2px}
+.crumbs span{color:var(--dim)}
+.th.fold{font-size:34px;background:var(--panel2)}
+.mcell{position:relative}
+.mcell .cnt{position:absolute;top:6px;right:6px;background:#000a;color:#fff;border-radius:999px;font-size:11px;padding:1px 7px}
+.mcell.on .th{outline:3px solid var(--gold);outline-offset:-3px}
+.mcell .tick{position:absolute;top:6px;left:6px;width:24px;height:24px;border-radius:50%;border:2px solid #fff;background:#0007;color:#2a1a00;font-style:normal;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:14px}
+.mcell.on .tick{background:var(--gold);border-color:var(--gold)}
+.selbar{position:sticky;bottom:calc(10px + env(safe-area-inset-bottom));margin:0 16px;z-index:6;display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:14px;background:var(--panel2);border:1px solid var(--line);box-shadow:0 8px 24px #0009}
+.selbar>span{flex:1;font-weight:600}
+.flist .mbtn{margin-top:8px}
+</style>
+
 <script src="app.js"></script>
 </body>
 </html>
