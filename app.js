@@ -156,9 +156,17 @@ const EFFECTS = {
 };
 const STEP_TYPES = [['line', 'Dialogue'], ['choice', 'Choice'], ['effects', 'Effects'], ['branch', 'If… jump'], ['label', 'Label'], ['end', 'End']];
 const STEP_NAME = Object.fromEntries(STEP_TYPES);
-const option = text => ({ id: uid(), text, conds: grp(), locked: 'show', effects: [], then: 'next' });
+const option = text => ({ id: uid(), text, conds: grp(), locked: 'show', effects: [], steps: [], then: 'next' });
+// Every label in a cutscene, including ones inside option paths.
+function allLabels(steps, out = new Set()) {
+  for (const st of steps || []) {
+    if (st.type === 'label') out.add(st.name);
+    if (st.type === 'choice') st.options.forEach(o => allLabels(o.steps, out));
+  }
+  return out;
+}
 function nextLabel(c) {
-  const used = new Set(c.steps.filter(s => s.type === 'label').map(s => s.name));
+  const used = allLabels(c.steps);
   for (let i = 0; i < 26; i++) { const n = String.fromCharCode(65 + i); if (!used.has(n)) return n; }
   return 'Label ' + uid().slice(0, 3);
 }
@@ -548,45 +556,64 @@ function playCutscene(id, st, opts = {}) {
       });
     }
 
+    let guard = 0, prevLine = null;
+    // A choice with no speaker and no prompt borrows the dialogue line shown just before it.
+    const borrows = x => x && x.type === 'choice' && !String(x.speaker || '').trim() && !String(x.prompt || '').trim();
+    // Plays a list of steps (the cutscene itself, or an option's path). Returns null when it reaches its
+    // end, or a signal for the list above it: {end}, {next: cutsceneId}, or {jump: label} if the label
+    // isn't in this list.
+    async function runList(steps) {
+      const labels = {}; steps.forEach((x, k) => { if (x.type === 'label') labels[x.name] = k; });
+      let i = 0;
+      const route = t => {
+        if (t && typeof t === 'object') return t.jump !== undefined && labels[t.jump] !== undefined ? { i: labels[t.jump] + 1 } : { sig: t };
+        if (!t || t === 'next') return { i: i + 1 };
+        if (t === 'end') return { sig: { end: true } };
+        if (t.startsWith('label:')) { const n = t.slice(6); return labels[n] !== undefined ? { i: labels[n] + 1 } : { sig: { jump: n } }; }
+        return { i: i + 1 };
+      };
+      while (i < steps.length && guard++ < 10000) {
+        const s = steps[i];
+        let r = { i: i + 1 };
+        if (s.type === 'line') {
+          setMedia(s.media);
+          videoSound(!!s.videoSound && !skipping);
+          sound(s.sound);
+          const name = fillText(s.speaker, st), text = fillText(s.text, st);
+          await showText(name, text);
+          prevLine = { name, text };
+          // If the next step is a choice that borrows this line, show its options right away.
+          if (!skipping && !borrows(steps[i + 1])) await waitTap();
+        } else if (s.type === 'choice') {
+          skipping = false;
+          if (borrows(s) && prevLine) {
+            nameEl.textContent = prevLine.name; nameEl.hidden = !prevLine.name;
+            textEl.textContent = prevLine.text; box.classList.add('done', 'nomore');
+          } else await showText(fillText(s.speaker, st), fillText(s.prompt, st), false);
+          prevLine = null;
+          const o = await choose(s);
+          if (o) {
+            const fx = applyEffects(o.effects, st);
+            if (fx.cutscene) return { next: fx.cutscene };
+            const sub = o.steps && o.steps.length ? await runList(o.steps) : null;
+            r = route(sub || o.then);
+          }
+        } else if (s.type === 'effects') {
+          const fx = applyEffects(s.effects, st);
+          if (fx.cutscene) return { next: fx.cutscene };
+        } else if (s.type === 'branch') {
+          r = route(condsTrue(s.conds, st) ? s.then : s.else);
+        } else if (s.type === 'end') return { end: true };
+        if (r.sig) return r.sig;
+        i = r.i;
+      }
+      return null;
+    }
     (async () => {
-      let guard = 0, depth = 0;
+      let depth = 0;
       while (cs) {
-        const steps = cs.steps || [];
-        const labels = {}; steps.forEach((s, k) => { if (s.type === 'label') labels[s.name] = k; });
-        let i = 0, next = null;
-        const jump = t => {
-          if (!t || t === 'next') return i + 1;
-          if (t === 'end') return steps.length;
-          if (t.startsWith('label:')) { const k = labels[t.slice(6)]; return k === undefined ? i + 1 : k + 1; }
-          return i + 1;
-        };
-        while (i < steps.length && guard++ < 10000) {
-          const s = steps[i];
-          if (s.type === 'line') {
-            setMedia(s.media);
-            videoSound(!!s.videoSound && !skipping);
-            sound(s.sound);
-            await showText(fillText(s.speaker, st), fillText(s.text, st));
-            if (!skipping) await waitTap();
-            i++;
-          } else if (s.type === 'choice') {
-            skipping = false;
-            await showText(fillText(s.speaker, st), fillText(s.prompt, st), false);
-            const o = await choose(s);
-            if (!o) { i++; continue; }
-            const r = applyEffects(o.effects, st);
-            if (r.cutscene) { next = r.cutscene; break; }
-            i = jump(o.then);
-          } else if (s.type === 'effects') {
-            const r = applyEffects(s.effects, st);
-            if (r.cutscene) { next = r.cutscene; break; }
-            i++;
-          } else if (s.type === 'branch') {
-            i = condsTrue(s.conds, st) ? jump(s.then) : jump(s.else);
-          } else if (s.type === 'end') break;
-          else i++;
-        }
-        cs = next && depth++ < 20 ? findCs(next) : null;
+        const sig = await runList(cs.steps || []);
+        cs = sig && sig.next && depth++ < 20 ? findCs(sig.next) : null;
       }
       clearInterval(typing);
       ov.querySelectorAll('video').forEach(v => v.pause());
@@ -927,14 +954,16 @@ function tabCutscenes() {
 function targetOpts(labels) {
   return [['next', 'Continue'], ['end', 'End cutscene'], ...labels.map(l => ['label:' + l, `Go to label “${l}”`])];
 }
-function stepUI(s, i, base, labels, n) {
-  const p = `${base}.steps.${i}`;
+const addStepRow = listPath => `<div class="addgrid">${STEP_TYPES.map(([t, l]) => `<button class="btn small" data-act="addStep" data-path="${esc(listPath)}" data-t="${t}">${l}</button>`).join('')}</div>`;
+// One step card. listPath is the array it lives in; labels are the ones it can jump to (this list and the lists around it).
+function stepUI(s, i, listPath, labels, n) {
+  const p = `${listPath}.${i}`;
   const tools = `<span class="tools">
-      <button data-act="move" data-path="${base}.steps" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-      <button data-act="move" data-path="${base}.steps" data-i="${i}" data-dir="1" ${i === n - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-      <button data-act="dupAt" data-path="${base}.steps" data-i="${i}" aria-label="Duplicate">⧉</button>
-      <button data-act="insStep" data-i="${i + 1}" aria-label="Insert step below">＋</button>
-      <button data-act="delAt" data-path="${base}.steps" data-i="${i}" aria-label="Delete">✕</button></span>`;
+      <button data-act="move" data-path="${listPath}" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+      <button data-act="move" data-path="${listPath}" data-i="${i}" data-dir="1" ${i === n - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+      <button data-act="dupAt" data-path="${listPath}" data-i="${i}" aria-label="Duplicate">⧉</button>
+      <button data-act="insStep" data-path="${listPath}" data-i="${i + 1}" aria-label="Insert step below">＋</button>
+      <button data-act="delAt" data-path="${listPath}" data-i="${i}" aria-label="Delete">✕</button></span>`;
   let body = '';
   if (s.type === 'line') {
     const m = s.media && s.media !== 'none' ? MEDIA.get(s.media) : null;
@@ -943,15 +972,21 @@ function stepUI(s, i, base, labels, n) {
       <div class="grid2">${mediaBtn('Image / video', p + '.media', 'visual')}${mediaBtn('Sound effect', p + '.sound', 'audio')}</div>
       ${!m || m.kind === 'video' ? CHK('Play video with sound', p + '.videoSound') : ''}`;
   } else if (s.type === 'choice') {
-    body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'optional' })}${F('Prompt', p + '.prompt', { area: 1, rows: 2 })}
+    body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'optional' })}${F('Prompt', p + '.prompt', { area: 1, rows: 2, ph: 'Leave speaker and prompt blank to keep showing the dialogue just before this' })}
       ${s.options.map((o, k) => {
         const op = `${p}.options.${k}`;
+        const sub = o.steps || (o.steps = []);
+        const subLabels = [...labels, ...sub.filter(x => x.type === 'label').map(x => x.name)];
+        const pathUI = SECT('path-' + o.id, `Path if “${o.text || 'this option'}” is chosen${sub.length ? ` · ${sub.length} step${sub.length === 1 ? '' : 's'}` : ''}`,
+          sub.length ? '' : 'Steps added here play only when this option is picked. Choices inside a path branch again.',
+          sub.map((x, j) => stepUI(x, j, op + '.steps', subLabels, sub.length)).join('') + addStepRow(op + '.steps'), 'path');
         return `<div class="opt"><div class="ctop"><b>Option ${k + 1}</b>${xBtn(p + '.options', k)}</div>
-          ${F('Text', op + '.text')}
-          ${SEL('Then', op + '.then', targetOpts(labels))}
+          ${F('Text', op + '.text', { rr: 1 })}
           ${condsUI(op + '.conds', 'Only available if')}
           ${o.conds.list.length ? SEL('When not available', op + '.locked', [['show', 'Show it greyed out'], ['hide', 'Hide it']]) : ''}
-          ${effectsUI(op + '.effects', 'When chosen')}</div>`;
+          ${effectsUI(op + '.effects', 'When chosen')}
+          ${pathUI}
+          ${SEL(sub.length ? 'After its path' : 'Then', op + '.then', targetOpts(labels))}</div>`;
       }).join('')}
       <button class="btn small" data-act="addTo" data-path="${p}.options" data-tpl="option">+ Option</button>`;
   } else if (s.type === 'effects') {
@@ -969,11 +1004,12 @@ function csDetail() {
   if (ci < 0) { editCs = null; return tabCutscenes(); }
   const c = G.cutscenes[ci], base = `cutscenes.${ci}`;
   const labels = c.steps.filter(s => s.type === 'label').map(s => s.name);
+  const L = base + '.steps';
   return `<div class="sec"><div class="row sb"><button class="btn small" data-act="closeCs">‹ All cutscenes</button><button class="btn small gold" data-act="preview" data-id="${esc(c.id)}">▶ Preview</button></div>
       ${F('Cutscene name', base + '.name')}
       <p class="muted small">Tip: write {gold}, {day}, {s1}, {s2} or {time} in text to show live values.</p></div>
-    ${c.steps.map((s, i) => stepUI(s, i, base, labels, c.steps.length)).join('')}
-    <div class="sec"><h3>Add a step</h3><div class="addgrid">${STEP_TYPES.map(([t, l]) => `<button class="btn small" data-act="addStep" data-t="${t}">${l}</button>`).join('')}</div></div>
+    ${c.steps.map((s, i) => stepUI(s, i, L, labels, c.steps.length)).join('')}
+    <div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>
     <div class="sec row"><button class="btn small" data-act="dupCs">Duplicate cutscene</button><button class="btn small danger" data-act="delCs">Delete cutscene</button></div>`;
 }
 function tabBattle() {
@@ -1247,11 +1283,12 @@ async function mediaInfo(id) {
     MEDIA.delete(id); rerender();
   }
 }
-async function insertStep(at) {
+async function insertStep(path, at) {
   const c = findCs(editCs); if (!c) return;
+  const list = getPath(G, path); if (!list) return;
   const t = await sheet({ title: 'Add a step', html: `<div class="addgrid">${STEP_TYPES.map(([k, l]) => `<button class="btn" data-val="${k}">${l}</button>`).join('')}</div>`, buttons: [{ label: 'Cancel', value: null }] });
   if (!t) return;
-  c.steps.splice(at, 0, stepTpl(t, c)); scheduleSave(); rerender();
+  list.splice(at, 0, stepTpl(t, c)); scheduleSave(); rerender();
 }
 function newCutscene(name) {
   const c = { id: uid(), name: name || `Cutscene ${G.cutscenes.length + 1}`, steps: [] };
@@ -1843,8 +1880,8 @@ app.addEventListener('click', async e => {
     case 'newCsFor': { const ev = G.events[i]; const c = newCutscene(ev.name); ev.cutscene = c.id; editTab = 'cutscenes'; editCs = c.id; window.scrollTo(0, 0); return rerender(); }
     case 'openCs': editTab = 'cutscenes'; editCs = id; window.scrollTo(0, 0); return rerender();
     case 'closeCs': editCs = null; window.scrollTo(0, 0); return rerender();
-    case 'addStep': { const c = findCs(editCs); c.steps.push(stepTpl(b.dataset.t, c)); scheduleSave(); return rerender(); }
-    case 'insStep': return insertStep(i);
+    case 'addStep': { const c = findCs(editCs); getPath(G, path).push(stepTpl(b.dataset.t, c)); scheduleSave(); return rerender(); }
+    case 'insStep': return insertStep(path, i);
     case 'dupCs': { const c = reId(clone(findCs(editCs))); c.name += ' copy'; G.cutscenes.push(c); editCs = c.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
     case 'delCs': {
       const c = findCs(editCs);
