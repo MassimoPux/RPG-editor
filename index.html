@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>RPG Editor</title>
+<meta name="claude:search" content="A personal roguelike RPG maker that runs on a phone. You create games, edit their stats, places and menus with autosave, then play them with a day clock from morning to night. Dark game-style launcher and menus, like a pocket RPG Maker.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RPG Editor">
+<meta name="theme-color" content="#181228">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+/* VOICE: a pocket game studio — moody, warm, tactile.
+   IDEA: an old adventurer's journal and its brass-trimmed menus.
+   PICTURE: the play screen itself — clock, stat gauges, place card.
+   COLOUR and TYPE: deep violet night, parchment ink, brass gold accent; serif titles, system body.
+   LAYOUT: one phone column, big thumb buttons, sticky header. */
+:root{color-scheme:dark;--bg:#181228;--panel:#241b3a;--panel2:#2f2449;--line:#3d3060;--ink:#efe9ff;--dim:#a99ccc;--gold:#f2b646;--s1:#e5546b;--s2:#5aa9f0;--ok:#6fd39a;--r:14px}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+h1,h2,h3{font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;font-weight:700;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:34px}h2{font-size:24px}h3{font-size:18px}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 18px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);font-weight:600;width:100%}
+.btn:active{transform:scale(.98)}
+.btn.gold{background:var(--gold);color:#2a1a00;border-color:transparent}
+.btn.danger{color:#ff8fa0}
+.btn.small{min-height:40px;padding:0 12px;width:auto;font-size:14px}
+.btn:disabled{opacity:.4}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#app{max-width:640px;margin:0 auto;min-height:100%;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.top .title{flex:1;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{font-size:13px;color:var(--dim);white-space:nowrap}
+.status.ok{color:var(--ok)}
+.pad{padding:16px}
+.stack>*+*{margin-top:12px}
+.muted{color:var(--dim)}
+.small{font-size:14px}
+.fade{animation:fade .18s ease-out}
+@keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+<div id="app"></div>
+
+<style>
+/* Launcher */
+.hero{padding:28px 16px 8px}
+.hero p{margin:6px 0 0;color:var(--dim)}
+.cards{display:grid;gap:12px;padding:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card h3{margin-bottom:4px;overflow-wrap:anywhere}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>.btn{flex:1}
+.empty{text-align:center;padding:36px 16px;color:var(--dim);border:1px dashed var(--line);border-radius:var(--r)}
+</style>
+
+<style>
+/* Editor */
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:10px 16px;border-bottom:1px solid var(--line);scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{flex:none;padding:8px 14px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:15px;font-weight:600;color:var(--dim)}
+.tab[aria-selected=true]{background:var(--gold);color:#2a1a00;border-color:transparent}
+.sec{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin:12px 16px}
+.sec>h3{margin-bottom:4px}
+.sec>.muted{font-size:14px;margin:0 0 10px}
+label.f{display:block;margin-top:10px}
+label.f>span{display:block;font-size:14px;color:var(--dim);margin-bottom:4px}
+.in{width:100%;min-height:46px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:16px}
+textarea.in{min-height:80px;resize:vertical}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.item{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-top:10px;background:var(--panel2)}
+.item .row{justify-content:space-between}
+.tog{display:flex;align-items:center;gap:10px;margin-top:10px;min-height:44px}
+.tog input{width:22px;height:22px;accent-color:var(--gold)}
+.warn{color:#ffb4a8;font-size:14px;margin-top:8px}
+</style>
+
+<style>
+/* Play */
+.hud{padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.clock{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.clock b{font-family:"Iowan Old Style",Georgia,serif;font-size:26px}
+.clock .gold{color:var(--gold);font-weight:700;white-space:nowrap}
+.daybar{height:6px;border-radius:9px;background:var(--bg);margin:8px 0 12px;overflow:hidden}
+.daybar i{display:block;height:100%;background:linear-gradient(90deg,#f7d774,#f2b646 60%,#7b5bd6)}
+.meter{margin-top:8px}
+.meter .lbl{display:flex;justify-content:space-between;font-size:14px}
+.meter .lbl span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap}
+.meter .bar{height:12px;border-radius:9px;background:var(--bg);overflow:hidden;margin-top:3px}
+.meter .bar i{display:block;height:100%;border-radius:9px;transition:width .35s}
+.place{margin:16px;padding:22px 18px;border-radius:var(--r);background:radial-gradient(120% 90% at 20% 0%,#4a3477,var(--panel) 70%);border:1px solid var(--line)}
+.place .muted{margin-top:6px}
+.menu{display:grid;gap:10px;padding:0 16px 16px}
+.menu .btn{justify-content:flex-start;font-size:17px;min-height:54px}
+.menu .btn .k{margin-left:auto;font-size:13px;color:var(--dim);font-weight:500}
+.foot{margin-top:auto;padding:12px 16px 20px;display:flex;gap:8px}
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);padding:12px 16px;border-radius:12px;max-width:min(92vw,480px);z-index:30;box-shadow:0 10px 30px #0008;animation:fade .2s}
+</style>
+
+<style>
+/* Modals and overlays */
+.scrim{position:fixed;inset:0;background:#0009;z-index:20;display:flex;align-items:flex-end;justify-content:center;animation:fade .15s}
+.sheet{width:100%;max-width:640px;max-height:88vh;overflow:auto;background:var(--panel);border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom))}
+.sheet h2{margin-bottom:8px}
+.sheet .btns{display:grid;gap:8px;margin-top:16px}
+.dayin{position:fixed;inset:0;z-index:25;background:radial-gradient(circle at 50% 40%,#3a2a66,#0d0918 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;animation:fade .4s}
+.dayin h1{font-size:52px;color:var(--gold)}
+.dayin p{color:var(--dim);margin-top:10px}
+</style>
+
+<input type="file" id="importFile" accept=".json,application/json" hidden>
+
+<script>
+{
+// ---------- Helpers ----------
+const app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+const clone = o => JSON.parse(JSON.stringify(o));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const num = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+
+function fmtHour(h) {
+  const hh = ((Math.floor(h) % 24) + 24) % 24;
+  const ap = hh < 12 ? 'AM' : 'PM';
+  const h12 = hh % 12 === 0 ? 12 : hh % 12;
+  return `${h12}:00 ${ap}`;
+}
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(t).toLocaleDateString();
+}
+
+// ---------- Storage: IndexedDB (falls back to memory if unavailable) ----------
+const KEYS = { games: 'id', saves: 'gameId', media: 'id' };
+const mem = { games: new Map(), saves: new Map(), media: new Map() };
+let dbPromise = null;
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise(res => {
+    try {
+      const r = indexedDB.open('rpg-editor', 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        for (const [s, k] of Object.entries(KEYS)) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: k });
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return dbPromise;
+}
+async function dbReq(store, mode, make, memFn) {
+  const d = await openDB();
+  if (!d) return memFn(mem[store]);
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, mode);
+    const r = make(t.objectStore(store));
+    t.oncomplete = () => res(r.result);
+    t.onerror = t.onabort = () => rej(t.error);
+  });
+}
+const DB = {
+  get: (s, k) => dbReq(s, 'readonly', st => st.get(k), m => clone(m.get(k) ?? null) || undefined),
+  all: (s) => dbReq(s, 'readonly', st => st.getAll(), m => [...m.values()].map(clone)),
+  put: (s, v) => dbReq(s, 'readwrite', st => st.put(v), m => { m.set(v[KEYS[s]], clone(v)); }),
+  del: (s, k) => dbReq(s, 'readwrite', st => st.delete(k), m => { m.delete(k); }),
+};
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+
+// ---------- Game data ----------
+function defaultGame(name) {
+  const f = n => ({ id: uid(), name: `Factor ${n}`, start: 0 });
+  return {
+    id: uid(), name: name || 'Untitled game', description: '',
+    created: Date.now(), updated: Date.now(), version: 1,
+    stats: { s1: { name: 'Stat 1', max: 100 }, s2: { name: 'Stat 2', max: 100 } },
+    factors: [f(1), f(2), f(3), f(4)],
+    time: { dayStart: 6, dayEnd: 22, sleepFrom: 20 },
+    rest: { s1: 15, s2: 15 },
+    home: { name: 'Home', description: 'Your base. Safe, for now.' },
+    town: { name: 'Town', description: 'Shops and services.' },
+    wilds: [
+      { id: uid(), name: 'Wild 1', description: '', owned: true, price: 0 },
+      { id: uid(), name: 'Wild 2', description: '', owned: true, price: 0 },
+    ],
+    labels: { explore: 'Explore', town: 'Town', rest: 'Rest', backpack: 'Backpack', handbook: 'Handbook', sleep: 'Sleep', returnHome: 'Return home' },
+    backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', misc: 'Miscellaneous' },
+    player: { startGold: 0 },
+  };
+}
+// Fill in anything missing, so older games keep working as the app grows.
+function normalise(g) {
+  const d = defaultGame(g.name);
+  for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
+  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player'])
+    g[k] = Object.assign({}, d[k], g[k]);
+  g.stats.s1 = Object.assign({}, d.stats.s1, g.stats.s1);
+  g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
+  return g;
+}
+
+// ---------- App state ----------
+let G = null;            // game being edited or played
+let S = null;            // current play run
+let editTab = 'game';
+let saveTimer = null;
+
+function setStatus(txt, ok) {
+  const el = document.getElementById('status');
+  if (el) { el.textContent = txt; el.className = 'status' + (ok ? ' ok' : ''); }
+}
+function scheduleSave() {
+  setStatus('Saving…');
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 400);
+}
+async function flushSave() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!G) return;
+  G.updated = Date.now();
+  try { await DB.put('games', G); setStatus('Saved ✓', true); }
+  catch (e) { setStatus('Save failed'); toast('Could not save: ' + (e && e.message || e)); }
+}
+async function saveRun() { if (S) try { await DB.put('saves', S); } catch (e) { toast('Could not save progress'); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (saveTimer) flushSave(); saveRun(); } });
+
+// ---------- UI primitives ----------
+function toast(msg, ms = 2600) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+}
+function sheet({ title, html = '', buttons = [] }) {
+  return new Promise(resolve => {
+    const scrim = document.createElement('div');
+    scrim.className = 'scrim';
+    scrim.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><h2>${esc(title)}</h2>${html}<div class="btns">${
+      buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div></div>`;
+    const close = v => { scrim.remove(); resolve(v); };
+    scrim.addEventListener('click', e => {
+      if (e.target === scrim) return close(null);
+      const b = e.target.closest('[data-i]');
+      if (b) { const btn = buttons[+b.dataset.i]; close(btn.value !== undefined ? btn.value : (btn.fn ? btn.fn(scrim) : btn.label)); }
+    });
+    document.body.appendChild(scrim);
+    const inp = scrim.querySelector('input'); if (inp) setTimeout(() => inp.focus(), 50);
+  });
+}
+const ask = (title, text, ok = 'OK', cls = 'gold') =>
+  sheet({ title, html: text ? `<p class="muted">${esc(text)}</p>` : '', buttons: [{ label: ok, cls, value: true }, { label: 'Cancel', value: false }] });
+const askText = (title, value = '') =>
+  sheet({ title, html: `<input class="in" id="askIn" value="${esc(value)}" maxlength="60">`,
+    buttons: [{ label: 'OK', cls: 'gold', fn: s => s.querySelector('#askIn').value.trim() || null }, { label: 'Cancel', value: null }] });
+
+// =====================================================================
+// LAUNCHER
+// =====================================================================
+async function showLauncher() {
+  if (saveTimer) await flushSave();
+  G = null; S = null;
+  const games = (await DB.all('games')).sort((a, b) => b.updated - a.updated);
+  const saves = new Map((await DB.all('saves')).map(s => [s.gameId, s]));
+  app.innerHTML = `
+    <div class="hero fade"><h1>Your games</h1><p>Everything is stored on this phone and saves as you edit.</p></div>
+    <div class="cards fade">
+      ${games.length ? games.map(g => {
+        const sv = saves.get(g.id);
+        return `<div class="card">
+          <h3>${esc(g.name)}</h3>
+          <div class="muted small">Edited ${esc(ago(g.updated))}${sv ? ` · Run on day ${esc(sv.day)}` : ''}</div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn gold" data-act="play" data-id="${esc(g.id)}">Play</button>
+            <button class="btn" data-act="edit" data-id="${esc(g.id)}">Edit</button>
+            <button class="btn small" data-act="more" data-id="${esc(g.id)}" aria-label="More options">•••</button>
+          </div>
+        </div>`;
+      }).join('') : `<div class="empty">No games yet.<br>Create your first one below.</div>`}
+      <button class="btn gold" data-act="newGame">+ New game</button>
+      <button class="btn" data-act="import">Import a game file</button>
+    </div>`;
+}
+
+async function newGame() {
+  const name = await askText('Name your game', 'My roguelike');
+  if (!name) return;
+  const g = defaultGame(name);
+  await DB.put('games', g);
+  openEditor(g.id);
+}
+
+async function moreMenu(id) {
+  const g = await DB.get('games', id); if (!g) return;
+  const choice = await sheet({ title: g.name, buttons: [
+    { label: 'Duplicate', value: 'dup' },
+    { label: 'Export backup file', value: 'export' },
+    { label: 'Delete game', cls: 'danger', value: 'del' },
+    { label: 'Cancel', value: null },
+  ]});
+  if (choice === 'dup') {
+    const c = clone(g); c.id = uid(); c.name = g.name + ' copy'; c.created = c.updated = Date.now();
+    await DB.put('games', c); showLauncher();
+  } else if (choice === 'export') {
+    exportGame(g);
+  } else if (choice === 'del') {
+    if (await ask('Delete this game?', `"${g.name}" and its play progress will be removed from this phone. This can't be undone.`, 'Delete', 'danger')) {
+      await DB.del('games', id); await DB.del('saves', id); showLauncher();
+    }
+  }
+}
+
+async function exportGame(g) {
+  const save = await DB.get('saves', g.id);
+  const data = JSON.stringify({ format: 'rpg-editor-game', version: 1, exported: Date.now(), game: g, save: save || null });
+  const fname = (g.name.replace(/[^\w\- ]+/g, '').trim() || 'game') + '.json';
+  const file = new File([data], fname, { type: 'application/json' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: g.name }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = fname;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  } catch (e) { toast('Export is not available here'); }
+}
+
+const importInput = document.getElementById('importFile');
+importInput.addEventListener('change', async () => {
+  const f = importInput.files[0]; importInput.value = '';
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.format !== 'rpg-editor-game' || !d.game) throw new Error('Not a game file');
+    const g = normalise(d.game);
+    const exists = await DB.get('games', g.id);
+    const oldId = g.id;
+    if (exists) { g.id = uid(); g.name += ' (imported)'; }
+    g.updated = Date.now();
+    await DB.put('games', g);
+    if (d.save) { d.save.gameId = g.id; if (d.save.dayStart) d.save.dayStart.gameId = g.id; await DB.put('saves', d.save); }
+    toast(`Imported "${g.name}"`); showLauncher();
+  } catch (e) { toast('That file could not be imported.'); }
+});
+
+// =====================================================================
+// EDITOR
+// =====================================================================
+const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['menus', 'Menu names'], ['time', 'Time & rest']];
+
+async function openEditor(id) {
+  const g = await DB.get('games', id); if (!g) return showLauncher();
+  G = normalise(g);
+  renderEditor();
+}
+
+function field(label, path, opts = {}) {
+  const v = getPath(G, path);
+  const type = opts.type || 'text';
+  const attrs = `class="in" data-path="${esc(path)}"${opts.num ? ' data-num="1" inputmode="numeric"' : ''}${opts.min !== undefined ? ` min="${opts.min}"` : ''}${opts.max !== undefined ? ` max="${opts.max}"` : ''}`;
+  const ctl = type === 'textarea'
+    ? `<textarea ${attrs} maxlength="600">${esc(v)}</textarea>`
+    : `<input ${attrs} type="${opts.num ? 'number' : 'text'}" value="${esc(v)}" maxlength="60">`;
+  return `<label class="f"><span>${esc(label)}</span>${ctl}</label>`;
+}
+function getPath(o, p) { return p.split('.').reduce((a, k) => a == null ? a : a[k], o); }
+function setPath(o, p, v) { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; }
+
+function editorBody() {
+  if (editTab === 'game') return `
+    <div class="sec"><h3>Game</h3><p class="muted">The basics shown on your launcher.</p>
+      ${field('Game name', 'name')}
+      ${field('Description (optional)', 'description', { type: 'textarea' })}
+      ${field('Starting gold', 'player.startGold', { num: 1, min: 0 })}
+    </div>
+    <div class="sec"><h3>Coming next</h3><p class="muted" style="margin:0">Cutscenes, enemies, battles, items, the shop and the skill tree are added in the next steps. They'll appear here as new tabs.</p></div>`;
+
+  if (editTab === 'stats') return `
+    <div class="sec"><h3>${esc(G.stats.s1.name)}</h3><p class="muted">Starts full. Enemies reduce it; reaching 0 is bad.</p>
+      <div class="grid2">${field('Name', 'stats.s1.name')}${field('Maximum', 'stats.s1.max', { num: 1, min: 1 })}</div>
+    </div>
+    <div class="sec"><h3>${esc(G.stats.s2.name)}</h3><p class="muted">Starts at 0. Enemies increase it; reaching max is bad.</p>
+      <div class="grid2">${field('Name', 'stats.s2.name')}${field('Maximum', 'stats.s2.max', { num: 1, min: 1 })}</div>
+    </div>
+    <div class="sec"><h3>Factors</h3><p class="muted">Each factor boosts type 2 attacks tagged with it. Values change during play.</p>
+      ${G.factors.map((f, i) => `<div class="item">
+        <div class="grid2">${field('Name', `factors.${i}.name`)}${field('Starting value', `factors.${i}.start`, { num: 1, min: 0 })}</div>
+        <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn small danger" data-act="delFactor" data-i="${i}">Remove</button></div>
+      </div>`).join('') || '<p class="muted">No factors.</p>'}
+      <button class="btn" style="margin-top:12px" data-act="addFactor">+ Add factor</button>
+    </div>`;
+
+  if (editTab === 'places') return `
+    <div class="sec"><h3>Home base</h3><p class="muted">Where every day starts and ends.</p>
+      ${field('Name', 'home.name')}${field('Description', 'home.description', { type: 'textarea' })}
+    </div>
+    <div class="sec"><h3>Town</h3><p class="muted">The hub for the shop and services.</p>
+      ${field('Name', 'town.name')}${field('Description', 'town.description', { type: 'textarea' })}
+    </div>
+    <div class="sec"><h3>Wild locations</h3><p class="muted">Places to explore. Locations not available from the start will be sold in the shop.</p>
+      ${G.wilds.map((w, i) => `<div class="item">
+        ${field('Name', `wilds.${i}.name`)}
+        ${field('Description', `wilds.${i}.description`, { type: 'textarea' })}
+        <label class="tog"><input type="checkbox" data-path="wilds.${i}.owned" ${w.owned ? 'checked' : ''}> Available from the start</label>
+        ${w.owned ? '' : field('Shop price (gold)', `wilds.${i}.price`, { num: 1, min: 0 })}
+        <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="btn small danger" data-act="delWild" data-i="${i}">Remove</button></div>
+      </div>`).join('') || '<p class="muted">No wild locations.</p>'}
+      <button class="btn" style="margin-top:12px" data-act="addWild">+ Add wild location</button>
+    </div>`;
+
+  if (editTab === 'menus') return `
+    <div class="sec"><h3>Home menu</h3><p class="muted">Rename the options shown at your base.</p>
+      <div class="grid2">
+        ${field('Explore', 'labels.explore')}${field('Town', 'labels.town')}
+        ${field('Rest', 'labels.rest')}${field('Backpack', 'labels.backpack')}
+        ${field('Handbook', 'labels.handbook')}${field('Sleep', 'labels.sleep')}
+      </div>
+      ${field('Return home', 'labels.returnHome')}
+    </div>
+    <div class="sec"><h3>Backpack sections</h3>
+      <div class="grid2">
+        ${field('Weapons', 'backpack.weapons')}${field('Armour', 'backpack.armour')}
+        ${field('Consumables', 'backpack.consumables')}${field('Miscellaneous', 'backpack.misc')}
+      </div>
+    </div>`;
+
+  if (editTab === 'time') {
+    const t = G.time; const bad = [];
+    if (!(t.dayStart >= 0 && t.dayStart < t.dayEnd && t.dayEnd <= 24)) bad.push('Day start must be before day end (hours 0–24).');
+    if (!(t.sleepFrom >= t.dayStart && t.sleepFrom <= t.dayEnd)) bad.push('Sleep must open between day start and day end.');
+    return `
+    <div class="sec"><h3>Daily clock</h3><p class="muted">Hours use a 24-hour clock: 6 = 6am, 20 = 8pm, 22 = 10pm.</p>
+      <div class="grid2">${field('Day starts (hour)', 'time.dayStart', { num: 1, min: 0, max: 23 })}${field('Day ends (hour)', 'time.dayEnd', { num: 1, min: 1, max: 24 })}</div>
+      ${field('Sleep allowed from (hour)', 'time.sleepFrom', { num: 1, min: 0, max: 24 })}
+      <p class="muted small" style="margin:8px 0 0">At home past the day's end, the player goes to sleep automatically.</p>
+      ${bad.map(b => `<p class="warn">${esc(b)}</p>`).join('')}
+    </div>
+    <div class="sec"><h3>${esc(G.labels.rest)}</h3><p class="muted">Resting at home takes 1 hour.</p>
+      <div class="grid2">${field(`${G.stats.s1.name} recovered`, 'rest.s1', { num: 1, min: 0 })}${field(`${G.stats.s2.name} reduced`, 'rest.s2', { num: 1, min: 0 })}</div>
+    </div>`;
+  }
+  return '';
+}
+
+function renderEditor() {
+  const scroll = window.scrollY;
+  app.innerHTML = `
+    <div class="top">
+      <button class="btn small" data-act="home" aria-label="Back to games">‹ Games</button>
+      <div class="title">${esc(G.name)}</div>
+      <span id="status" class="status ok">Saved ✓</span>
+    </div>
+    <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${k === editTab}" data-act="tab" data-tab="${k}">${esc(l)}</button>`).join('')}</div>
+    <div id="edBody">${editorBody()}</div>
+    <div class="foot"><button class="btn gold" data-act="playThis">▶ Play this game</button></div>`;
+  window.scrollTo(0, scroll);
+}
+
+app.addEventListener('input', e => {
+  const el = e.target; const p = el.dataset && el.dataset.path;
+  if (!p || !G) return;
+  let v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.num) v = num(v, 0);
+  setPath(G, p, v);
+  if (p === 'name') { const t = app.querySelector('.top .title'); if (t) t.textContent = v; }
+  scheduleSave();
+  if (el.type === 'checkbox') document.getElementById('edBody').innerHTML = editorBody();
+});
+app.addEventListener('change', e => {
+  // Re-render on blur so headings and warnings reflect new values.
+  if (e.target.dataset && e.target.dataset.path && G && editTab !== 'game' && e.target.type !== 'checkbox') {
+    const sc = window.scrollY; document.getElementById('edBody').innerHTML = editorBody(); window.scrollTo(0, sc);
+  }
+});
+
+// =====================================================================
+// PLAY
+// =====================================================================
+function newRun() {
+  const factors = {}; G.factors.forEach(f => factors[f.id] = num(f.start));
+  S = {
+    gameId: G.id, day: 1, hour: G.time.dayStart, place: 'home',
+    s1: G.stats.s1.max, s2: 0, factors,
+    gold: num(G.player.startGold), exp: 0,
+    ownedWilds: G.wilds.filter(w => w.owned).map(w => w.id),
+    inventory: [], flags: {}, started: Date.now(),
+  };
+  snapshotDay();
+}
+function snapshotDay() { const c = clone(S); delete c.dayStart; S.dayStart = c; }
+// Keep a run valid after the game is edited.
+function reconcile() {
+  S.s1 = clamp(num(S.s1), 0, G.stats.s1.max);
+  S.s2 = clamp(num(S.s2), 0, G.stats.s2.max);
+  for (const f of G.factors) if (S.factors[f.id] === undefined) S.factors[f.id] = num(f.start);
+  const ids = new Set(G.wilds.map(w => w.id));
+  S.ownedWilds = S.ownedWilds.filter(id => ids.has(id));
+  for (const w of G.wilds) if (w.owned && !S.ownedWilds.includes(w.id)) S.ownedWilds.push(w.id);
+  if (!['home', 'town'].includes(S.place)) S.place = 'home';
+}
+
+async function openPlay(id) {
+  if (saveTimer) await flushSave();
+  const g = await DB.get('games', id); if (!g) return showLauncher();
+  G = normalise(g);
+  const existing = await DB.get('saves', id);
+  if (existing) {
+    const c = await sheet({ title: G.name, html: `<p class="muted">You have a run in progress: day ${esc(existing.day)}, ${esc(fmtHour(existing.hour))}.</p>`,
+      buttons: [{ label: 'Continue', cls: 'gold', value: 'c' }, { label: 'Start a new run', value: 'n' }, { label: 'Cancel', value: null }] });
+    if (!c) return;
+    if (c === 'c') { S = existing; reconcile(); }
+    else { if (!(await ask('Start over?', 'Your current run will be replaced.', 'Start new run', 'danger'))) return; newRun(); }
+  } else newRun();
+  await saveRun();
+  if (S.day === 1 && S.hour === G.time.dayStart && S.place === 'home') dayIntro(renderPlay); else renderPlay();
+}
+
+function hud() {
+  const t = G.time, span = Math.max(1, t.dayEnd - t.dayStart);
+  const prog = clamp((S.hour - t.dayStart) / span, 0, 1) * 100;
+  const s1p = (S.s1 / G.stats.s1.max) * 100, s2p = (S.s2 / G.stats.s2.max) * 100;
+  return `<div class="hud">
+    <div class="clock"><b>Day ${esc(S.day)} · ${esc(fmtHour(S.hour))}</b><span class="gold">${esc(S.gold)} gold</span></div>
+    <div class="daybar" aria-label="Time of day"><i style="width:${prog}%"></i></div>
+    <div class="meter"><div class="lbl"><span>${esc(G.stats.s1.name)}</span><span>${esc(S.s1)} / ${esc(G.stats.s1.max)}</span></div><div class="bar"><i style="width:${s1p}%;background:var(--s1)"></i></div></div>
+    <div class="meter"><div class="lbl"><span>${esc(G.stats.s2.name)}</span><span>${esc(S.s2)} / ${esc(G.stats.s2.max)}</span></div><div class="bar"><i style="width:${s2p}%;background:var(--s2)"></i></div></div>
+  </div>`;
+}
+
+function renderPlay(view) {
+  const L = G.labels;
+  let place = '', menu = '';
+  if (view === 'explore') {
+    const owned = G.wilds.filter(w => S.ownedWilds.includes(w.id));
+    place = `<h2>${esc(L.explore)}</h2><p class="muted">Where will you go? Exploring takes 1 hour.</p>`;
+    menu = owned.map(w => `<button class="btn" data-act="goWild" data-id="${esc(w.id)}">${esc(w.name)}</button>`).join('') || '<p class="muted">You have no wild locations yet.</p>';
+    menu += `<button class="btn" data-act="pv" data-v="">${esc(L.returnHome)}</button>`;
+  } else if (S.place === 'town') {
+    place = `<h2>${esc(G.town.name)}</h2>${G.town.description ? `<p class="muted">${esc(G.town.description)}</p>` : ''}`;
+    menu = `<button class="btn" disabled>Shop <span class="k">step 4</span></button>
+            <button class="btn" disabled>Factor reduction <span class="k">step 3</span></button>
+            <button class="btn" data-act="leaveTown">${esc(L.returnHome)} <span class="k">+1 h</span></button>`;
+  } else {
+    const canSleep = S.hour >= G.time.sleepFrom;
+    place = `<h2>${esc(G.home.name)}</h2>${G.home.description ? `<p class="muted">${esc(G.home.description)}</p>` : ''}`;
+    menu = `<button class="btn" data-act="pv" data-v="explore">${esc(L.explore)}</button>
+            <button class="btn" data-act="goTown">${esc(L.town)}</button>
+            <button class="btn" data-act="rest">${esc(L.rest)} <span class="k">+1 h</span></button>
+            <button class="btn" data-act="backpack">${esc(L.backpack)}</button>
+            <button class="btn" data-act="handbook">${esc(L.handbook)}</button>
+            ${canSleep ? `<button class="btn gold" data-act="sleep">${esc(L.sleep)}</button>` : ''}`;
+  }
+  app.innerHTML = `${hud()}
+    <div class="place fade">${place}</div>
+    <div class="menu fade">${menu}</div>
+    <div class="foot"><button class="btn small" data-act="pause">☰ Menu</button></div>`;
+}
+
+async function passHours(h) { S.hour += h; await saveRun(); }
+async function arriveHome(msg) {
+  S.place = 'home';
+  if (S.hour >= G.time.dayEnd) { await saveRun(); return sleep(true); }
+  await saveRun(); renderPlay(); if (msg) toast(msg);
+}
+async function sleep(auto) {
+  S.day += 1; S.hour = G.time.dayStart; S.place = 'home';
+  S.s1 = G.stats.s1.max; S.s2 = 0;
+  snapshotDay(); await saveRun();
+  dayIntro(renderPlay, auto ? `It's late — you head to bed.` : 'You sleep soundly.');
+}
+function dayIntro(then, sub) {
+  const d = document.createElement('div');
+  d.className = 'dayin';
+  d.innerHTML = `${sub ? `<p>${esc(sub)}</p>` : ''}<h1>Day ${esc(S.day)}</h1><p>${esc(fmtHour(S.hour))} · ${esc(G.home.name)}</p><p class="small" style="margin-top:28px">Tap to continue</p>`;
+  d.addEventListener('click', () => { d.remove(); then(); });
+  document.body.appendChild(d);
+}
+
+async function explore(id) {
+  const w = G.wilds.find(x => x.id === id); if (!w) return;
+  await sheet({ title: w.name, html: `${w.description ? `<p>${esc(w.description)}</p>` : ''}<p class="muted">You explore for a while… Enemies, events and bosses will appear here once they're added in step 3.</p>`,
+    buttons: [{ label: G.labels.returnHome, cls: 'gold', value: 1 }] });
+  await passHours(1); arriveHome();
+}
+async function rest() {
+  const b1 = S.s1, b2 = S.s2;
+  S.s1 = clamp(S.s1 + num(G.rest.s1), 0, G.stats.s1.max);
+  S.s2 = clamp(S.s2 - num(G.rest.s2), 0, G.stats.s2.max);
+  await passHours(1);
+  arriveHome(`You rest for an hour. ${G.stats.s1.name} +${S.s1 - b1}, ${G.stats.s2.name} −${b2 - S.s2}.`);
+}
+function backpack() {
+  const B = G.backpack;
+  sheet({ title: G.labels.backpack, html: [B.weapons, B.armour, B.consumables, B.misc].map(c =>
+    `<div class="item"><h3>${esc(c)}</h3><p class="muted small" style="margin:4px 0 0">Empty.</p></div>`).join('') +
+    `<p class="muted small">Items arrive in step 4.</p>`, buttons: [{ label: 'Close', value: 1 }] });
+}
+function handbook() {
+  sheet({ title: G.labels.handbook, html: `
+    <div class="item"><h3>Factors</h3>${G.factors.map(f => `<div class="row" style="justify-content:space-between;margin-top:6px"><span>${esc(f.name)}</span><b>${esc(S.factors[f.id] ?? 0)}</b></div>`).join('') || '<p class="muted small">None.</p>'}</div>
+    <div class="item"><h3>Progress</h3><div class="row" style="justify-content:space-between;margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div></div>
+    <div class="item"><h3>Skill tree</h3><p class="muted small" style="margin:4px 0 0">Coming in step 5.</p></div>
+    <div class="item"><h3>Enemies</h3><p class="muted small" style="margin:4px 0 0">None encountered yet.</p></div>`,
+    buttons: [{ label: 'Close', value: 1 }] });
+}
+async function pause() {
+  const c = await sheet({ title: 'Menu', buttons: [
+    { label: 'Resume', cls: 'gold', value: null },
+    { label: `Restart day ${S.day}`, value: 'day' },
+    { label: 'Restart from Day 1', value: 'one' },
+    { label: 'Edit this game', value: 'edit' },
+    { label: 'Quit to games', value: 'quit' },
+  ]});
+  if (c === 'day') { const snap = S.dayStart; S = clone(snap); S.dayStart = snap; await saveRun(); dayIntro(renderPlay); }
+  else if (c === 'one') { if (await ask('Restart from Day 1?', 'All progress in this run will be lost.', 'Restart', 'danger')) { newRun(); await saveRun(); dayIntro(renderPlay); } }
+  else if (c === 'edit') { await saveRun(); openEditor(G.id); }
+  else if (c === 'quit') { await saveRun(); showLauncher(); }
+}
+
+// =====================================================================
+// Click routing
+// =====================================================================
+app.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id;
+  switch (a) {
+    case 'home': return showLauncher();
+    case 'newGame': return newGame();
+    case 'import': return importInput.click();
+    case 'edit': return openEditor(id);
+    case 'play': return openPlay(id);
+    case 'more': return moreMenu(id);
+    case 'tab': editTab = b.dataset.tab; window.scrollTo(0, 0); return renderEditor();
+    case 'playThis': await flushSave(); return openPlay(G.id);
+    case 'addFactor': G.factors.push({ id: uid(), name: `Factor ${G.factors.length + 1}`, start: 0 }); scheduleSave(); return renderEditor();
+    case 'delFactor': { const f = G.factors[+b.dataset.i]; if (await ask(`Remove "${f.name}"?`, 'Attacks tagged with it will lose their tag.', 'Remove', 'danger')) { G.factors.splice(+b.dataset.i, 1); scheduleSave(); renderEditor(); } return; }
+    case 'addWild': G.wilds.push({ id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100 }); scheduleSave(); return renderEditor();
+    case 'delWild': { const w = G.wilds[+b.dataset.i]; if (await ask(`Remove "${w.name}"?`, '', 'Remove', 'danger')) { G.wilds.splice(+b.dataset.i, 1); scheduleSave(); renderEditor(); } return; }
+    case 'pv': return renderPlay(b.dataset.v || undefined);
+    case 'goWild': return explore(id);
+    case 'goTown': S.place = 'town'; await saveRun(); return renderPlay();
+    case 'leaveTown': await passHours(1); return arriveHome();
+    case 'rest': return rest();
+    case 'backpack': return backpack();
+    case 'handbook': return handbook();
+    case 'sleep': return sleep(false);
+    case 'pause': return pause();
+  }
+});
+
+// Offline support when installed (ignored where service workers aren't allowed).
+try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+
+showLauncher();
+}
+</script>
+</body>
+</html>
