@@ -189,8 +189,8 @@ function tpl(name) {
     case 'enemy': return normEnemy({ id: uid(), name: `Enemy ${G.enemies.length + 1}` });
     case 'phase': return phaseTpl('New phase');
     case 'attack': return attackTpl('New attack');
-    case 'xhitS2': return { id: uid(), on: 's2', which: 'any', value: Math.round(G.stats.s2.max * 0.7), chance: 30, text: '', media: '', sound: '', effects: [], cutscene: '' };
-    case 'xhitF': return { id: uid(), on: 'factor', which: 'any', value: 5, chance: 30, text: '', media: '', sound: '', effects: [], cutscene: '' };
+    case 'xhitS2': return { id: uid(), on: 's2', which: 'any', value: Math.round(G.stats.s2.max * 0.7), chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
+    case 'xhitF': return { id: uid(), on: 'factor', which: 'any', value: 5, chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
     case 'transition': return { id: uid(), to: '', conds: grp() };
     case 'trigger': return { id: uid(), name: 'New line', text: '', conds: grp(), once: true, effects: [], cutscene: '' };
     case 'encounter': return { id: uid(), enemy: G.enemies[0]?.id || '', weight: 1, conds: grp() };
@@ -203,7 +203,7 @@ function tpl(name) {
 // State + autosave
 // =====================================================================
 function attackTpl(name, type = '1') {
-  return { id: uid(), name, type, power: 10, factors: G && G.factors[0] ? [G.factors[0].id] : [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '', extraHits: [] };
+  return { id: uid(), name, type, power: 10, factors: G && G.factors[0] ? [G.factors[0].id] : [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], steps: [], cutscene: '', extraHits: [] };
 }
 function phaseTpl(name) {
   return { id: uid(), name, media: '', introCutscene: '', attacks: [attackTpl('Strike', '1'), attackTpl('Taunt', '2')], transitions: [],
@@ -218,7 +218,7 @@ function normEnemy(e) {
   if (!e.phases || !e.phases.length) e.phases = [phaseTpl('Phase 1')];
   e.phases.forEach(p => {
     p.attacks = p.attacks || []; p.transitions = p.transitions || [];
-    p.attacks.forEach(a => { if (!Array.isArray(a.factors)) { a.factors = a.factor ? [a.factor] : []; delete a.factor; } a.extraHits = a.extraHits || []; });
+    p.attacks.forEach(a => { if (!Array.isArray(a.factors)) { a.factors = a.factor ? [a.factor] : []; delete a.factor; } a.extraHits = a.extraHits || []; a.steps = a.steps || []; a.extraHits.forEach(x => { x.steps = x.steps || []; }); });
     p.s1Zero = Object.assign({ action: 'loss', to: '' }, p.s1Zero);
     p.s2Max = Object.assign({ action: 'loss', to: '', resetTo: 0, effects: [] }, p.s2Max);
   });
@@ -590,7 +590,7 @@ let BATTLE = null, battleUiHidden = false;
 const findCs = id => G.cutscenes.find(c => c.id === id);
 function playCutscene(id, st, opts = {}) {
   return new Promise(resolve => {
-    let cs = findCs(id);
+    let cs = id && typeof id === 'object' ? id : findCs(id);
     if (!cs) return resolve();
     const ov = document.createElement('div');
     ov.className = 'cs';
@@ -602,6 +602,8 @@ function playCutscene(id, st, opts = {}) {
     const mediaEl = ov.querySelector('.cs-media'), box = ov.querySelector('.cs-box'),
       nameEl = ov.querySelector('.cs-name'), textEl = ov.querySelector('.cs-text'), choicesEl = ov.querySelector('.cs-choices');
     let cur = null, skipping = false, onTap = null, typing = null, finishType = null;
+    // (setMedia is a hoisted function declaration; this runs before the first step so a line's own image wins.)
+    if (opts.startMedia) setMedia(opts.startMedia);
 
     function setMedia(m) {
       if (m === '' || m === undefined) return;
@@ -1146,7 +1148,14 @@ function attackUI(a, p, arr, i) {
       <button class="btn small" data-act="addTo" data-path="${p}.extraHits" data-tpl="xhitF">+ When a ${esc(G.terms.factor.toLowerCase())} is high</button></div>`) : ''}
     ${condsUI(p + '.conds', 'Only used if')}
     ${effectsUI(p + '.effects', 'Extra effects when it hits')}
+    ${inlineDialogueUI('atkdlg-' + a.id, p + '.steps', a.steps, 'Lines and choices shown right after this attack hits, over the battle image. Choices can apply effects, branch, or check stats and ' + G.terms.factors.toLowerCase() + '.')}
     ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
+}
+// A step list edited in place (no separate cutscene needed).
+function inlineDialogueUI(key, listPath, steps, hint) {
+  const labels = steps.filter(x => x.type === 'label').map(x => x.name);
+  return SECT(key, `Dialogue${steps.length ? ` · ${steps.length} step${steps.length === 1 ? '' : 's'}` : ''}`, steps.length ? '' : hint,
+    steps.map((x, j) => stepUI(x, j, listPath, labels, steps.length)).join('') + addStepRow(listPath), 'path');
 }
 function extraHitUI(a, x, p, arr, k) {
   const s2 = G.stats.s2.name, fac = G.terms.factor.toLowerCase();
@@ -1161,6 +1170,7 @@ function extraHitUI(a, x, p, arr, k) {
     ${F('Text for the second hit', p + '.text', { area: 1, rows: 2, ph: '{enemy} strikes again!' })}
     <div class="grid2">${mediaBtn('Image / video', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
     ${effectsUI(p + '.effects', 'Extra effects on the second hit')}
+    ${inlineDialogueUI('xdlg-' + x.id, p + '.steps', x.steps || (x.steps = []), 'Lines and choices shown right after the second hit.')}
     ${SEL('Cutscene after the second hit', p + '.cutscene', csOpts())}</div>`;
 }
 function phaseUI(e, ep, ph, k) {
@@ -1383,8 +1393,8 @@ async function mediaInfo(id) {
   }
 }
 async function insertStep(path, at) {
-  const c = findCs(editCs); if (!c) return;
   const list = getPath(G, path); if (!list) return;
+  const c = findCs(editCs) || { steps: list };
   const t = await sheet({ title: 'Add a step', html: `<div class="addgrid">${STEP_TYPES.map(([k, l]) => `<button class="btn" data-val="${k}">${l}</button>`).join('')}</div>`, buttons: [{ label: 'Cancel', value: null }] });
   if (!t) return;
   list.splice(at, 0, stepTpl(t, c)); scheduleSave(); rerender();
@@ -1659,6 +1669,7 @@ function runBattle(enemyId, st, opts = {}) {
   const play = async id => { if (id && findCs(id)) { await playCutscene(id, st); refresh(); } };
   const sound = id => { if (id && MEDIA.get(id)) try { new Audio(murl(id)).play().catch(() => {}); } catch (x) {} };
   async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
+  async function dialogue(steps) { if (steps && steps.length) { await playCutscene({ steps }, st, { startMedia: B.shown }); refresh(); } }
 
   async function enterPhase(i, first) {
     B.pi = i; B.phaseMedia = pickFrom(phase().media); refresh();
@@ -1771,6 +1782,7 @@ function runBattle(enemyId, st, opts = {}) {
     B.flash = pickFrom(a.media) || ''; refresh(); sound(pickFrom(a.sound, 'audio'));
     await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
     await effects(a.effects);
+    await dialogue(a.steps);
     await play(a.cutscene);
     if (t2) {
       const x = extraHitRule(a);
@@ -1780,6 +1792,7 @@ function runBattle(enemyId, st, opts = {}) {
         B.flash = pickFrom(x.media) || B.flash; refresh(); sound(pickFrom(x.sound, 'audio'));
         await say(`${fillText(x.text || '{enemy} strikes again!', st)}  (+${amt} ${statName}${B.defending ? ', halved' : ''})`);
         await effects(x.effects);
+        await dialogue(x.steps);
         await play(x.cutscene);
       }
     }
@@ -1979,7 +1992,7 @@ app.addEventListener('click', async e => {
     case 'newCsFor': { const ev = G.events[i]; const c = newCutscene(ev.name); ev.cutscene = c.id; editTab = 'cutscenes'; editCs = c.id; window.scrollTo(0, 0); return rerender(); }
     case 'openCs': editTab = 'cutscenes'; editCs = id; window.scrollTo(0, 0); return rerender();
     case 'closeCs': editCs = null; window.scrollTo(0, 0); return rerender();
-    case 'addStep': { const c = findCs(editCs); getPath(G, path).push(stepTpl(b.dataset.t, c)); scheduleSave(); return rerender(); }
+    case 'addStep': { const list = getPath(G, path); list.push(stepTpl(b.dataset.t, findCs(editCs) || { steps: list })); scheduleSave(); return rerender(); }
     case 'insStep': return insertStep(path, i);
     case 'dupCs': { const c = reId(clone(findCs(editCs))); c.name += ' copy'; G.cutscenes.push(c); editCs = c.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
     case 'delCs': {
