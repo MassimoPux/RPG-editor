@@ -119,6 +119,7 @@ function normalise(g) {
   g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
   for (const k of Object.keys(d.terms)) if (!String(g.terms[k] || '').trim()) g.terms[k] = d.terms[k];
   g.town.reduce = Object.assign({}, d.town.reduce, g.town.reduce);
+  g.battle.hitSounds = (g.battle.hitSounds || []).map(x => (typeof x === 'string' ? { sound: x, chance: 100 } : x));
   g.wilds.forEach(w => { w.encounters = w.encounters || []; w.boss = Object.assign({ enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }, w.boss); });
   g.enemies.forEach(normEnemy);
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
@@ -190,7 +191,7 @@ function tpl(name) {
     case 'phase': return phaseTpl('New phase');
     case 'attack': return attackTpl('New attack');
     case 'xhitS2': return { id: uid(), on: 's2', which: 'any', value: Math.round(G.stats.s2.max * 0.7), chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
-    case 'sound': return '';
+    case 'sound': return { sound: '', chance: 100 };
     case 'xhitF': return { id: uid(), on: 'factor', which: 'any', value: 5, chance: 30, text: '', media: '', sound: '', effects: [], steps: [], cutscene: '' };
     case 'transition': return { id: uid(), to: '', conds: grp() };
     case 'trigger': return { id: uid(), name: 'New line', text: '', conds: grp(), once: true, effects: [], cutscene: '' };
@@ -216,6 +217,7 @@ function normEnemy(e) {
     loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
   for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
   e.loss = Object.assign({}, d.loss, e.loss);
+  e.hurtSounds = (e.hurtSounds || []).map(x => (typeof x === 'string' ? { sound: x, chance: 100 } : x));
   if (!e.phases || !e.phases.length) e.phases = [phaseTpl('Phase 1')];
   e.phases.forEach(p => {
     p.attacks = p.attacks || []; p.transitions = p.transitions || [];
@@ -282,7 +284,7 @@ const askText = (title, value = '') =>
 // MEDIA: import from camera roll, store as blobs in IndexedDB
 // =====================================================================
 let MEDIA = new Map();
-async function loadMedia(gid) { MEDIA = new Map((await DB.mediaFor(gid)).map(m => [m.id, m])); fixOldOgg(); }
+async function loadMedia(gid) { MEDIA = new Map((await DB.mediaFor(gid)).map(m => [m.id, m])); SFX.bufs.clear(); fixOldOgg().then(warmSounds); }
 function murl(id) { const m = MEDIA.get(id); if (!m) return ''; return m.url || (m.url = URL.createObjectURL(m.blob)); }
 function turl(id) {
   const m = MEDIA.get(id); if (!m) return '';
@@ -381,7 +383,7 @@ async function fixOldOgg() {
       try {
         const wav = await oggToWav(m.blob);
         if (m.url) { URL.revokeObjectURL(m.url); delete m.url; }
-        m.blob = wav; m.type = 'audio/wav'; m.size = wav.size; done++;
+        m.blob = wav; m.type = 'audio/wav'; m.size = wav.size; SFX.bufs.delete(m.id); done++;
       } catch (e) { m.convertFailed = true; failed++; }
       await DB.put('media', stripRec(m));
     }
@@ -480,6 +482,65 @@ async function importMedia(files, folder = '', hint) {
   return ids;
 }
 const mediaInUse = id => JSON.stringify(G).includes(id);
+
+// ---- Sound engine ----
+// All game sounds go through one Web Audio context. iPhone only lets a page start audio during a tap, and
+// separate <audio> elements started after a delay (a message, an attack calculation) were often blocked —
+// that was the "sometimes it plays, sometimes it doesn't" problem. The context is unlocked on the first tap
+// and resumed on every tap after, and sounds are decoded ahead of time so they start instantly.
+const SFX = { ctx: null, bufs: new Map(), unlocked: false, last: '' };
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {} // play even with the silent switch on
+function audioCtx() {
+  if (!SFX.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { SFX.ctx = new C(); } catch (e) { return null; } }
+  return SFX.ctx;
+}
+function unlockAudio() {
+  const c = audioCtx(); if (!c) return;
+  if (c.state !== 'running') c.resume().catch(() => {});
+  if (!SFX.unlocked) {
+    try { const src = c.createBufferSource(); src.buffer = c.createBuffer(1, 1, 22050); src.connect(c.destination); src.start(0); SFX.unlocked = true; } catch (e) {}
+  }
+}
+['touchend', 'pointerdown', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudio, { capture: true, passive: true }));
+document.addEventListener('visibilitychange', () => { if (!document.hidden && SFX.ctx && SFX.ctx.state !== 'running') SFX.ctx.resume().catch(() => {}); });
+function soundBuffer(id) {
+  if (!SFX.bufs.has(id)) {
+    const m = MEDIA.get(id), c = audioCtx();
+    if (!m || !c) return Promise.reject(new Error('no sound'));
+    const p = m.blob.arrayBuffer().then(ab => new Promise((res, rej) => { const r = c.decodeAudioData(ab, res, rej); if (r && r.catch) r.catch(rej); }));
+    p.catch(() => SFX.bufs.delete(id));
+    SFX.bufs.set(id, p);
+  }
+  return SFX.bufs.get(id);
+}
+function warmSounds() { // decode sounds in the background so the first play is instant
+  for (const m of MEDIA.values()) if (m.kind === 'audio' && (m.size || 0) < 8e6) soundBuffer(m.id).catch(() => {});
+}
+// Folder picks never repeat the sound that played last (from anywhere), when there's another option.
+function pickSound(v) {
+  if (!isFolderRef(v)) return v;
+  const list = mediaInFolder(v.slice(7), 'audio');
+  if (!list.length) return '';
+  const pool = list.length > 1 ? list.filter(m => m.id !== SFX.last) : list;
+  return pool[Math.floor(Math.random() * pool.length)].id;
+}
+// Play a sound (file id or folder reference), with an optional % chance.
+async function playSound(v, chance) {
+  if (!v) return;
+  if (chance !== undefined && chance !== null && chance !== '' && Math.random() * 100 >= num(chance, 100)) return;
+  const id = pickSound(v), m = id && MEDIA.get(id);
+  if (!m || m.kind !== 'audio') return;
+  SFX.last = id;
+  const c = audioCtx();
+  if (c) {
+    try {
+      if (c.state !== 'running') await c.resume().catch(() => {});
+      const src = c.createBufferSource(); src.buffer = await soundBuffer(id); src.connect(c.destination); src.start(0);
+      return;
+    } catch (e) {}
+  }
+  try { new Audio(murl(id)).play().catch(() => {}); } catch (e) {} // fallback
+}
 
 // ---- Folders + random picks ----
 const isFolderRef = v => typeof v === 'string' && v.startsWith('folder:');
@@ -621,11 +682,7 @@ function playCutscene(id, st, opts = {}) {
       v.muted = !on;
       v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
     }
-    function sound(id) {
-      id = pickFrom(id, 'audio');
-      if (!id || skipping || !MEDIA.get(id)) return;
-      try { new Audio(murl(id)).play().catch(() => {}); } catch (e) {}
-    }
+    function sound(v, chance) { if (!skipping) playSound(v, chance); }
     function showText(name, text, withMore = true) {
       return new Promise(res => {
         nameEl.textContent = name || ''; nameEl.hidden = !name;
@@ -682,7 +739,7 @@ function playCutscene(id, st, opts = {}) {
         if (s.type === 'line') {
           setMedia(s.media);
           videoSound(!!s.videoSound && !skipping);
-          sound(s.sound);
+          sound(s.sound, s.soundChance);
           const name = fillText(s.speaker, st), text = fillText(s.text, st);
           await showText(name, text);
           prevLine = { name, text };
@@ -1043,7 +1100,7 @@ async function deleteMedia(ids) {
     const m = MEDIA.get(id); if (!m) continue;
     await DB.del('media', id);
     if (m.url) URL.revokeObjectURL(m.url); if (m.turl) URL.revokeObjectURL(m.turl);
-    MEDIA.delete(id);
+    MEDIA.delete(id); SFX.bufs.delete(id);
   }
 }
 function tabCutscenes() {
@@ -1073,7 +1130,7 @@ function stepUI(s, i, listPath, labels, n) {
     const m = s.media && s.media !== 'none' ? MEDIA.get(s.media) : null;
     body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'Narrator (leave blank)' })}
       ${F('Text', p + '.text', { area: 1 })}
-      <div class="grid2">${mediaBtn('Image / video', p + '.media', 'visual')}${mediaBtn('Sound effect', p + '.sound', 'audio')}</div>
+      <div class="grid2">${mediaBtn('Image / video', p + '.media', 'visual')}${soundField('Sound effect', p + '.sound', p + '.soundChance')}</div>
       ${!m || m.kind === 'video' ? CHK('Play video with sound', p + '.videoSound') : ''}`;
   } else if (s.type === 'choice') {
     body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'optional' })}${F('Prompt', p + '.prompt', { area: 1, rows: 2, ph: 'Leave speaker and prompt blank to keep showing the dialogue just before this' })}
@@ -1145,7 +1202,7 @@ function attackUI(a, p, arr, i) {
     ${t2 ? `<div class="f"><span class="fl">${esc(G.terms.factor)} tags — the average of the tagged values boosts this attack</span><div class="chips">${
       G.factors.map(f => `<button class="chip" data-act="toggleTag" data-path="${esc(p)}.factors" data-id="${esc(f.id)}" aria-pressed="${a.factors.includes(f.id)}">${esc(f.name)}</button>`).join('') || '<span class="muted small">No ' + esc(G.terms.factors.toLowerCase()) + ' yet.</span>'}</div></div>` : ''}
     ${F('Battle text', p + '.text', { area: 1, rows: 2, ph: '{enemy} uses ' + (a.name || 'an attack') + '!' })}
-    <div class="grid2">${mediaBtn('Image / video during attack', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
+    <div class="grid2">${mediaBtn('Image / video during attack', p + '.media', 'screen')}${soundField('Sound', p + '.sound', p + '.soundChance')}</div>
     ${t2 ? SUB('Extra hit', `<p class="muted small">After this attack hits, the first rule below whose condition is met rolls its chance. If it succeeds, the attack hits a second time for the same amount.</p>
       ${a.extraHits.map((x, k) => extraHitUI(a, x, `${p}.extraHits.${k}`, `${p}.extraHits`, k)).join('')}
       <div class="grid2"><button class="btn small" data-act="addTo" data-path="${p}.extraHits" data-tpl="xhitS2">+ When ${esc(s2)} is high</button>
@@ -1155,12 +1212,18 @@ function attackUI(a, p, arr, i) {
     ${inlineDialogueUI('atkdlg-' + a.id, p + '.steps', a.steps, 'Lines and choices shown right after this attack hits, over the battle image. Choices can apply effects, branch, or check stats and ' + G.terms.factors.toLowerCase() + '.')}
     ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
 }
+// A sound picker plus its % chance of playing.
+function soundField(label, path, chancePath) {
+  const has = !!getPath(G, path);
+  return `<div>${mediaBtn(label, path, 'audio')}${has ? `<label class="f chance"><span>Chance it plays (%)</span><input class="in" data-path="${esc(chancePath)}" data-num="1" type="number" inputmode="decimal" value="${esc(getPath(G, chancePath) ?? 100)}"></label>` : ''}</div>`;
+}
 // A list of sounds that all play together; each can be one file or 🎲 random from a folder.
 function soundListUI(label, path, hint) {
   let list = getPath(G, path);
   if (!Array.isArray(list)) { list = []; setPath(G, path, list); }
   return `<div class="f"><span class="fl">${esc(label)}</span>
-    ${list.map((v, i) => `<div class="ctop" style="margin-top:6px">${mediaBtn('', `${path}.${i}`, 'audio').replace('<span class="fl"></span>', '')}${xBtn(path, i)}</div>`).join('')}
+    ${list.map((o, i) => `<div class="sndrow"><div class="ctop">${mediaBtn('', `${path}.${i}.sound`, 'audio').replace('<span class="fl"></span>', '')}${xBtn(path, i)}</div>
+      ${o && o.sound ? `<label class="f chance"><span>Chance it plays (%)</span><input class="in" data-path="${esc(path)}.${i}.chance" data-num="1" type="number" inputmode="decimal" value="${esc(o.chance ?? 100)}"></label>` : ''}</div>`).join('')}
     ${hint && !list.length ? `<p class="muted small" style="margin:4px 0 0">${esc(hint)}</p>` : ''}
     <button class="btn small" style="margin-top:6px" data-act="addTo" data-path="${esc(path)}" data-tpl="sound">+ Sound</button></div>`;
 }
@@ -1181,7 +1244,7 @@ function extraHitUI(a, x, p, arr, k) {
     ${cond}
     ${F('Chance of hitting twice (%)', p + '.chance', { num: 1 })}
     ${F('Text for the second hit', p + '.text', { area: 1, rows: 2, ph: '{enemy} strikes again!' })}
-    <div class="grid2">${mediaBtn('Image / video', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
+    <div class="grid2">${mediaBtn('Image / video', p + '.media', 'screen')}${soundField('Sound', p + '.sound', p + '.soundChance')}</div>
     ${effectsUI(p + '.effects', 'Extra effects on the second hit')}
     ${inlineDialogueUI('xdlg-' + x.id, p + '.steps', x.steps || (x.steps = []), 'Lines and choices shown right after the second hit.')}
     ${SEL('Cutscene after the second hit', p + '.cutscene', csOpts())}</div>`;
@@ -1681,7 +1744,7 @@ function runBattle(enemyId, st, opts = {}) {
   });
   const chooseAct = () => new Promise(res => { acts.hidden = false; msgEl.classList.remove('wait'); msgEl.textContent = `What will you do?`; B.onAct = res; });
   const play = async id => { if (id && findCs(id)) { await playCutscene(id, st); refresh(); } };
-  const sound = id => { if (id && MEDIA.get(id)) try { new Audio(murl(id)).play().catch(() => {}); } catch (x) {} };
+  const sound = (v, chance) => playSound(v, chance);
   async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
   async function dialogue(steps) { if (steps && steps.length) { await playCutscene({ steps }, st, { startMedia: B.shown }); refresh(); } }
 
@@ -1793,7 +1856,7 @@ function runBattle(enemyId, st, opts = {}) {
     const statName = t2 ? G.stats.s2.name : G.stats.s1.name;
     let amt = hitAmount(a);
     applyHit(a, amt);
-    B.flash = pickFrom(a.media) || ''; refresh(); sound(pickFrom(a.sound, 'audio'));
+    B.flash = pickFrom(a.media) || ''; refresh(); sound(a.sound, a.soundChance);
     await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
     await effects(a.effects);
     await dialogue(a.steps);
@@ -1803,7 +1866,7 @@ function runBattle(enemyId, st, opts = {}) {
       if (x) {
         amt = hitAmount(a);
         applyHit(a, amt);
-        B.flash = pickFrom(x.media) || B.flash; refresh(); sound(pickFrom(x.sound, 'audio'));
+        B.flash = pickFrom(x.media) || B.flash; refresh(); sound(x.sound, x.soundChance);
         await say(`${fillText(x.text || '{enemy} strikes again!', st)}  (+${amt} ${statName}${B.defending ? ', halved' : ''})`);
         await effects(x.effects);
         await dialogue(x.steps);
@@ -1828,8 +1891,8 @@ function runBattle(enemyId, st, opts = {}) {
         if (act === 'attack') {
           const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
           B.hp = Math.max(0, B.hp - dmg); B.flash = pickFrom(e.hurtMedia) || ''; refresh();
-          const hs = (e.hurtSounds || []).filter(Boolean).length ? e.hurtSounds : (G.battle.hitSounds || []);
-          if (dmg > 0) hs.filter(Boolean).forEach(v => sound(pickFrom(v, 'audio')));
+          const own = (e.hurtSounds || []).filter(o => o && o.sound);
+          if (dmg > 0) (own.length ? own : (G.battle.hitSounds || []).filter(o => o && o.sound)).forEach(o => sound(o.sound, o.chance));
           await say(`You attack ${e.name} for ${dmg} damage.`);
           B.flash = ''; refresh();
         } else if (act === 'defend') {
