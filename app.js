@@ -281,7 +281,7 @@ const askText = (title, value = '') =>
 // MEDIA: import from camera roll, store as blobs in IndexedDB
 // =====================================================================
 let MEDIA = new Map();
-async function loadMedia(gid) { MEDIA = new Map((await DB.mediaFor(gid)).map(m => [m.id, m])); }
+async function loadMedia(gid) { MEDIA = new Map((await DB.mediaFor(gid)).map(m => [m.id, m])); fixOldOgg(); }
 function murl(id) { const m = MEDIA.get(id); if (!m) return ''; return m.url || (m.url = URL.createObjectURL(m.blob)); }
 function turl(id) {
   const m = MEDIA.get(id); if (!m) return '';
@@ -308,6 +308,87 @@ function kindOf(f, hint) {
   if (/\.webm$/.test(n)) return hint === 'audio' ? 'audio' : 'video';
   return null;
 }
+// ---- OGG / Opus → WAV, so sounds play on every iPhone ----
+// iPhone Safari's OGG support is patchy (none before iOS 17.4, partial until 18.4), so OGG and Opus sounds are
+// converted to WAV when imported. The phone's own decoder is tried first; if it can't read the file, a small
+// WebAssembly decoder is downloaded once (and kept by the offline cache).
+const isOggish = (type, name) => /ogg|opus/i.test(type || '') || /\.(ogg|oga|opus)$/i.test(name || '');
+const DECODERS = {
+  vorbis: { global: 'ogg-vorbis-decoder', cls: 'OggVorbisDecoder', urls: [
+    'https://cdn.jsdelivr.net/npm/@wasm-audio-decoders/ogg-vorbis@0.1.18/dist/ogg-vorbis-decoder.min.js',
+    'https://unpkg.com/@wasm-audio-decoders/ogg-vorbis@0.1.18/dist/ogg-vorbis-decoder.min.js'] },
+  opus: { global: 'ogg-opus-decoder', cls: 'OggOpusDecoder', urls: [
+    'https://cdn.jsdelivr.net/npm/ogg-opus-decoder@1.7.3/dist/ogg-opus-decoder.min.js',
+    'https://unpkg.com/ogg-opus-decoder@1.7.3/dist/ogg-opus-decoder.min.js'] },
+};
+const loadScript = url => new Promise((res, rej) => {
+  const el = document.createElement('script'); el.src = url; el.charset = 'UTF-8'; el.crossOrigin = 'anonymous';
+  el.onload = res; el.onerror = () => { el.remove(); rej(new Error('load failed')); };
+  document.head.appendChild(el);
+});
+async function wasmDecode(bytes) {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const d = DECODERS[head.includes('OpusHead') ? 'opus' : 'vorbis'];
+  if (!window[d.global]) for (const u of d.urls) { try { await loadScript(u); if (window[d.global]) break; } catch (e) {} }
+  if (!window[d.global]) throw new Error('No decoder available (needs internet the first time)');
+  const dec = new window[d.global][d.cls]();
+  await dec.ready;
+  try {
+    const r = await dec.decodeFile(bytes);
+    return { channels: r.channelData, rate: r.sampleRate, length: r.samplesDecoded };
+  } finally { try { dec.free(); } catch (e) {} }
+}
+let decodeCtx = null;
+function nativeDecode(buf) {
+  return new Promise((res, rej) => {
+    try {
+      const C = window.AudioContext || window.webkitAudioContext; if (!C) return rej(new Error('no audio'));
+      decodeCtx = decodeCtx || new C();
+      const ok = a => res({ channels: Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)), rate: a.sampleRate, length: a.length });
+      const p = decodeCtx.decodeAudioData(buf, ok, rej);
+      if (p && p.catch) p.catch(rej);
+    } catch (e) { rej(e); }
+  });
+}
+function wavBlob({ channels, rate, length }) {
+  const ch = Math.min(2, channels.length), n = Math.min(length, channels[0].length);
+  const v = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * ch * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++) { const x = Math.max(-1, Math.min(1, channels[c][i])); v.setInt16(o, x < 0 ? x * 0x8000 : x * 0x7fff, true); o += 2; }
+  return new Blob([v.buffer], { type: 'audio/wav' });
+}
+async function oggToWav(blob) {
+  const buf = await blob.arrayBuffer();
+  let pcm;
+  try { pcm = await nativeDecode(buf.slice(0)); if (!pcm.length) throw new Error('empty'); }
+  catch (e) { pcm = await wasmDecode(new Uint8Array(buf)); }
+  return wavBlob(pcm);
+}
+// Convert OGG sounds imported before this existed, once, in the background.
+let fixingOgg = false;
+async function fixOldOgg() {
+  if (fixingOgg) return; fixingOgg = true;
+  try {
+    const todo = [...MEDIA.values()].filter(m => m.kind === 'audio' && isOggish(m.type) && !m.convertFailed);
+    let done = 0, failed = 0;
+    for (const m of todo) {
+      try {
+        const wav = await oggToWav(m.blob);
+        if (m.url) { URL.revokeObjectURL(m.url); delete m.url; }
+        m.blob = wav; m.type = 'audio/wav'; m.size = wav.size; done++;
+      } catch (e) { m.convertFailed = true; failed++; }
+      await DB.put('media', stripRec(m));
+    }
+    if (done) toast(`Converted ${done} OGG sound${done === 1 ? '' : 's'} so ${done === 1 ? 'it plays' : 'they play'} on iPhone`, 3500);
+    if (failed) toast(`${failed} sound${failed === 1 ? '' : 's'} couldn't be converted — connect to the internet once and reopen the editor, or use MP3/M4A`, 6000);
+  } finally { fixingOgg = false; }
+}
+
 // iOS often gives .ogg files no type (or application/ogg); label them properly so they play.
 function audioBlob(f) {
   const n = (f.name || '').toLowerCase();
@@ -363,7 +444,13 @@ async function processFile(f, hint) {
   const kind = kindOf(f, hint);
   if (!kind) throw new Error('Unsupported file');
   const rec = { id: uid(), gameId: G.id, kind, name: (f.name || kind).replace(/\.[^.]+$/, '').slice(0, 60) || kind, type: f.type, blob: f, thumb: null, w: 0, h: 0, created: Date.now() };
-  if (kind === 'audio') { rec.blob = audioBlob(f); rec.type = rec.blob.type; }
+  if (kind === 'audio') {
+    rec.blob = audioBlob(f); rec.type = rec.blob.type;
+    if (isOggish(rec.type, f.name)) {
+      try { rec.blob = await oggToWav(rec.blob); rec.type = 'audio/wav'; }
+      catch (e) { rec.convertFailed = true; toast(`“${rec.name}” was imported but couldn't be converted — it may not play on iPhone. ${e.message || ''}`, 6000); }
+    }
+  }
   if (kind === 'image' && !/gif/i.test(f.type)) {
     const r = await resizeImage(f, 2048, false);
     rec.blob = r.blob; rec.type = r.blob.type || f.type; rec.w = r.w; rec.h = r.h;
