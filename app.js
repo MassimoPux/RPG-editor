@@ -192,7 +192,7 @@ function tpl(name) {
 // State + autosave
 // =====================================================================
 function attackTpl(name, type = '1') {
-  return { id: uid(), name, type, power: 10, factor: G && G.factors[0] ? G.factors[0].id : '', weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '' };
+  return { id: uid(), name, type, power: 10, factors: G && G.factors[0] ? [G.factors[0].id] : [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '' };
 }
 function phaseTpl(name) {
   return { id: uid(), name, media: '', introCutscene: '', attacks: [attackTpl('Strike', '1'), attackTpl('Taunt', '2')], transitions: [],
@@ -207,6 +207,7 @@ function normEnemy(e) {
   if (!e.phases || !e.phases.length) e.phases = [phaseTpl('Phase 1')];
   e.phases.forEach(p => {
     p.attacks = p.attacks || []; p.transitions = p.transitions || [];
+    p.attacks.forEach(a => { if (!Array.isArray(a.factors)) { a.factors = a.factor ? [a.factor] : []; delete a.factor; } });
     p.s1Zero = Object.assign({ action: 'loss', to: '' }, p.s1Zero);
     p.s2Max = Object.assign({ action: 'loss', to: '', resetTo: 0, effects: [] }, p.s2Max);
   });
@@ -908,7 +909,7 @@ function csDetail() {
 function tabBattle() {
   return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
       F('Base attack damage', 'battle.playerAttack', { num: 1 })) +
-    SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `A type 2 attack's amount = power × (1 + ${G.terms.factor.toLowerCase()} value × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
+    SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `A type 2 attack's amount = power × (1 + average of its tagged ${G.terms.factors.toLowerCase()} × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
       F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
     SECT('b-trophy', G.terms.trophies, 'Earned by beating a boss. Use the condition “' + G.terms.trophies + ' owned” to gate progress.',
       `<div class="grid2">${F('Singular', 'terms.trophy', { rr: 1 })}${F('Plural', 'terms.trophies', { rr: 1 })}</div>`) +
@@ -927,10 +928,11 @@ function tabEnemies() {
 function attackUI(a, p, arr, i) {
   const t2 = String(a.type) === '2', s1 = G.stats.s1.name, s2 = G.stats.s2.name;
   return SECT('atk-' + a.id, a.name || 'Attack', '', `
-    <div class="ctop"><span class="muted small">${t2 ? 'Raises ' + esc(s2) : 'Lowers ' + esc(s1)} · power ${esc(a.power)}</span>${xBtn(arr, i)}</div>
+    <div class="ctop"><span class="muted small">${t2 ? 'Raises ' + esc(s2) : 'Lowers ' + esc(s1)} · power ${esc(a.power)}${t2 && a.factors.length ? ' · ' + esc(a.factors.map(id => (G.factors.find(f => f.id === id) || {}).name).filter(Boolean).join(' + ')) : ''}</span>${xBtn(arr, i)}</div>
     <div class="grid2">${F('Name', p + '.name', { rr: 1 })}${SEL('Type', p + '.type', [['1', `Type 1 · lowers ${s1}`], ['2', `Type 2 · raises ${s2}`]])}</div>
     <div class="grid2">${F('Power', p + '.power', { num: 1, rr: 1 })}${F('Likelihood weight', p + '.weight', { num: 1 })}</div>
-    ${t2 ? SEL(`${G.terms.factor} tag`, p + '.factor', factorOpts()) : ''}
+    ${t2 ? `<div class="f"><span class="fl">${esc(G.terms.factor)} tags — the average of the tagged values boosts this attack</span><div class="chips">${
+      G.factors.map(f => `<button class="chip" data-act="toggleTag" data-path="${esc(p)}.factors" data-id="${esc(f.id)}" aria-pressed="${a.factors.includes(f.id)}">${esc(f.name)}</button>`).join('') || '<span class="muted small">No ' + esc(G.terms.factors.toLowerCase()) + ' yet.</span>'}</div></div>` : ''}
     ${F('Battle text', p + '.text', { area: 1, rows: 2, ph: '{enemy} uses ' + (a.name || 'an attack') + '!' })}
     <div class="grid2">${mediaBtn('Image / video during attack', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
     ${condsUI(p + '.conds', 'Only used if')}
@@ -1037,7 +1039,9 @@ function renderEditor() {
     <div id="edBody">${editorBody()}</div>${datalists()}
     <div class="foot"><button class="btn gold" data-act="playThis">▶ Play this game</button></div>`;
   window.scrollTo(0, scroll);
-  const sel = app.querySelector('.tab[aria-selected=true]'); if (sel) sel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // Keep the selected tab visible by scrolling only the tab bar sideways (never the page).
+  const bar = app.querySelector('.tabs'), sel = app.querySelector('.tab[aria-selected=true]');
+  if (bar && sel) bar.scrollLeft = Math.max(0, sel.offsetLeft - (bar.clientWidth - sel.offsetWidth) / 2);
 }
 const rerender = () => { if (G && document.getElementById('edBody')) renderEditor(); };
 
@@ -1441,7 +1445,11 @@ function runBattle(enemyId, st, opts = {}) {
     B.last = a.name;
     const t2 = String(a.type) === '2';
     let amt = num(a.power);
-    if (t2) amt = amt * (1 + num(st.factors[a.factor]) * num(G.battle.factorScale) / 100);
+    if (t2) {
+      const tags = (a.factors || []).filter(id => G.factors.some(f => f.id === id));
+      const avg = tags.length ? tags.reduce((t, id) => t + num(st.factors[id]), 0) / tags.length : 0;
+      amt = amt * (1 + avg * num(G.battle.factorScale) / 100);
+    }
     if (B.defending) amt = amt / 2;
     amt = Math.max(0, Math.round(amt));
     if (t2) st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
@@ -1636,6 +1644,7 @@ app.addEventListener('click', async e => {
       G.enemies = G.enemies.filter(x => x.id !== e.id); editEnemy = null; scheduleSave(); return rerender();
     }
     case 'testBattle': return testBattle(id);
+    case 'toggleTag': { const arr = getPath(G, path); const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); else arr.push(id); scheduleSave(); return rerender(); }
     case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
     case 'bnext': if (BATTLE && BATTLE.onNext) { const f = BATTLE.onNext; BATTLE.onNext = null; f(); } return;
     case 'reduce': return guarded(reduceFactors);
