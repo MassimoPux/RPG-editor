@@ -30,10 +30,12 @@ function fmtSize(b) {
 }
 function getPath(o, p) { return p.split('.').reduce((a, k) => (a == null ? a : a[k]), o); }
 function setPath(o, p, v) { const ks = p.split('.'); const last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; }
+// Give every "id" inside a copied object a fresh value, and update any references to those ids within it.
 function reId(o) {
-  if (Array.isArray(o)) o.forEach(reId);
-  else if (o && typeof o === 'object') { if ('id' in o) o.id = uid(); Object.values(o).forEach(reId); }
-  return o;
+  let txt = JSON.stringify(o);
+  const ids = [...new Set([...txt.matchAll(/"id":"([^"]+)"/g)].map(m => m[1]))];
+  for (const id of ids) txt = txt.split('"' + id + '"').join('"' + uid() + '"');
+  return JSON.parse(txt);
 }
 
 // =====================================================================
@@ -91,7 +93,7 @@ function defaultGame(name) {
     time: { dayStart: 6, dayEnd: 22, sleepFrom: 20 },
     rest: { s1: 15, s2: 15 },
     home: { name: 'Home', description: 'Your base. Safe, for now.', media: '' },
-    town: { name: 'Town', description: 'Shops and services.', media: '' },
+    town: { name: 'Town', description: 'Shops and services.', media: '', reduce: { enabled: true, name: 'Cleansing', price: 20 } },
     wilds: [
       { id: uid(), name: 'Wild 1', description: '', owned: true, price: 0, media: '' },
       { id: uid(), name: 'Wild 2', description: '', owned: true, price: 0, media: '' },
@@ -100,7 +102,9 @@ function defaultGame(name) {
     backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', misc: 'Miscellaneous' },
     player: { startGold: 0 },
     screens: { explore: '', backpack: '', handbook: '', newDay: '' },
-    terms: { factor: 'Factor', factors: 'Factors' },
+    terms: { factor: 'Factor', factors: 'Factors', trophy: 'Boss trophy', trophies: 'Boss trophies' },
+    battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '' },
+    enemies: [],
     openingCutscene: '',
     cutscenes: [],
     events: [],
@@ -109,10 +113,13 @@ function defaultGame(name) {
 function normalise(g) {
   const d = defaultGame(g.name);
   for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
-  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens', 'terms']) g[k] = Object.assign({}, d[k], g[k]);
+  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens', 'terms', 'battle']) g[k] = Object.assign({}, d[k], g[k]);
   g.stats.s1 = Object.assign({}, d.stats.s1, g.stats.s1);
   g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
-  for (const k of ['factor', 'factors']) if (!String(g.terms[k] || '').trim()) g.terms[k] = d.terms[k];
+  for (const k of Object.keys(d.terms)) if (!String(g.terms[k] || '').trim()) g.terms[k] = d.terms[k];
+  g.town.reduce = Object.assign({}, d.town.reduce, g.town.reduce);
+  g.wilds.forEach(w => { w.encounters = w.encounters || []; w.boss = Object.assign({ enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }, w.boss); });
+  g.enemies.forEach(normEnemy);
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
   g.events.forEach(e => { e.conds = e.conds || { mode: 'all', list: [] }; });
   return g;
@@ -129,6 +136,11 @@ const CONDS = {
   day:    { label: 'Day number',    d: () => ({ op: '>=', value: 2 }) },
   flag:   { label: 'Flag',          d: () => ({ flag: '', is: 'set' }) },
   chance: { label: 'Random chance', d: () => ({ value: 50 }) },
+  trophies: { get label() { return G.terms.trophies + ' owned'; }, d: () => ({ op: '>=', value: 1 }) },
+  enemyHp: { label: 'Battle: enemy HP %',     d: () => ({ op: '<=', value: 50 }) },
+  turn:    { label: 'Battle: turn number',    d: () => ({ op: '>=', value: 3 }) },
+  phase:   { label: 'Battle: phase number',   d: () => ({ op: '=', value: 1 }) },
+  lastAttack: { label: 'Battle: enemy just used', d: () => ({ name: '' }) },
 };
 const EFFECTS = {
   stat:     { label: 'Change stat',          d: () => ({ stat: 's1', mode: 'add', value: -10 }) },
@@ -139,6 +151,7 @@ const EFFECTS = {
   flag:     { label: 'Set flag',             d: () => ({ flag: '', value: 'set' }) },
   wild:     { label: 'Unlock wild location', d: () => ({ wild: G.wilds[0]?.id || '' }) },
   cutscene: { label: 'Play cutscene',        d: () => ({ cutscene: '' }) },
+  enemyHp:  { label: 'Battle: enemy HP',     d: () => ({ mode: 'add', value: -10 }) },
 };
 const STEP_TYPES = [['line', 'Dialogue'], ['choice', 'Choice'], ['effects', 'Effects'], ['branch', 'If… jump'], ['label', 'Label'], ['end', 'End']];
 const STEP_NAME = Object.fromEntries(STEP_TYPES);
@@ -164,6 +177,12 @@ function tpl(name) {
     case 'option': return option('New option');
     case 'factor': return { id: uid(), name: `${G.terms.factor} ${G.factors.length + 1}`, start: 0 };
     case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100, media: '' };
+    case 'enemy': return normEnemy({ id: uid(), name: `Enemy ${G.enemies.length + 1}` });
+    case 'phase': return phaseTpl('New phase');
+    case 'attack': return attackTpl('New attack');
+    case 'transition': return { id: uid(), to: '', conds: grp() };
+    case 'trigger': return { id: uid(), name: 'New line', text: '', conds: grp(), once: true, effects: [], cutscene: '' };
+    case 'encounter': return { id: uid(), enemy: G.enemies[0]?.id || '', weight: 1, conds: grp() };
     case 'event': return { id: uid(), name: `Event ${G.events.length + 1}`, where: G.wilds[0] ? 'wild:' + G.wilds[0].id : 'home', cutscene: '', chance: 25, weight: 1, repeat: 'always', conds: grp() };
   }
   return {};
@@ -172,8 +191,29 @@ function tpl(name) {
 // =====================================================================
 // State + autosave
 // =====================================================================
+function attackTpl(name, type = '1') {
+  return { id: uid(), name, type, power: 10, factor: G && G.factors[0] ? G.factors[0].id : '', weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '' };
+}
+function phaseTpl(name) {
+  return { id: uid(), name, media: '', introCutscene: '', attacks: [attackTpl('Strike', '1'), attackTpl('Taunt', '2')], transitions: [],
+    s1Zero: { action: 'loss', to: '' }, s2Max: { action: 'loss', to: '', resetTo: 0, effects: [] } };
+}
+function normEnemy(e) {
+  const d = { name: 'Enemy', description: '', active: '', hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
+    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [],
+    loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
+  for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
+  e.loss = Object.assign({}, d.loss, e.loss);
+  if (!e.phases || !e.phases.length) e.phases = [phaseTpl('Phase 1')];
+  e.phases.forEach(p => {
+    p.attacks = p.attacks || []; p.transitions = p.transitions || [];
+    p.s1Zero = Object.assign({ action: 'loss', to: '' }, p.s1Zero);
+    p.s2Max = Object.assign({ action: 'loss', to: '', resetTo: 0, effects: [] }, p.s2Max);
+  });
+  return e;
+}
 let G = null, S = null;
-let editTab = 'game', editCs = null;
+let editTab = 'game', editCs = null, editEnemy = null;
 let saveTimer = null;
 
 function setStatus(txt, ok) { const el = document.getElementById('status'); if (el) { el.textContent = txt; el.className = 'status' + (ok ? ' ok' : ''); } }
@@ -352,6 +392,11 @@ function condTrue(c, st) {
     case 'day': return cmp(num(st.day), c.op, num(c.value));
     case 'flag': return !!(st.flags || {})[c.flag] === (c.is !== 'unset');
     case 'chance': return Math.random() * 100 < num(c.value);
+    case 'trophies': return cmp((st.trophies || []).length, c.op, num(c.value));
+    case 'enemyHp': return !!BATTLE && cmp(Math.round(BATTLE.hp / Math.max(1, num(BATTLE.enemy.hp, 1)) * 100), c.op, num(c.value));
+    case 'turn': return !!BATTLE && cmp(BATTLE.turn, c.op, num(c.value));
+    case 'phase': return !!BATTLE && cmp(BATTLE.pi + 1, c.op, num(c.value));
+    case 'lastAttack': return !!BATTLE && String(BATTLE.last).trim().toLowerCase() === String(c.name || '').trim().toLowerCase();
   }
   return true;
 }
@@ -373,6 +418,7 @@ function applyEffects(list, st) {
       case 'time': st.hour = num(st.hour) + v; break;
       case 'flag': if (e.flag) { st.flags = st.flags || {}; if (e.value === 'unset') delete st.flags[e.flag]; else st.flags[e.flag] = true; } break;
       case 'wild': if (e.wild && !st.ownedWilds.includes(e.wild)) st.ownedWilds.push(e.wild); break;
+      case 'enemyHp': if (BATTLE) BATTLE.hp = clamp(upd(BATTLE.hp), 0, num(BATTLE.enemy.hp, 1)); break;
       case 'cutscene': if (e.cutscene) out.cutscene = e.cutscene; break;
     }
   }
@@ -382,6 +428,8 @@ function fillText(t, st) {
   return String(t || '').replace(/\{(\w+)\}/g, (m, k) => {
     if (k === 'gold' || k === 'exp' || k === 'day' || k === 's1' || k === 's2') return String(st[k]);
     if (k === 'time') return fmtHour(st.hour);
+    if (k === 'enemy' && BATTLE) return BATTLE.enemy.name;
+    if (k === 'hp' && BATTLE) return String(Math.max(0, BATTLE.hp));
     return m;
   });
 }
@@ -389,6 +437,7 @@ function fillText(t, st) {
 // =====================================================================
 // CUTSCENE PLAYER
 // =====================================================================
+let BATTLE = null;
 const findCs = id => G.cutscenes.find(c => c.id === id);
 function playCutscene(id, st, opts = {}) {
   return new Promise(resolve => {
@@ -626,7 +675,7 @@ async function importGameFile(f) {
 // =====================================================================
 // EDITOR — form builders
 // =====================================================================
-const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['time', 'Time & rest']];
+const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['enemies', 'Enemies'], ['battle', 'Battle'], ['time', 'Time & rest']];
 
 function F(label, path, o = {}) {
   const v = getPath(G, path) ?? '';
@@ -645,6 +694,7 @@ function SEL(label, path, opts, o = {}) {
 }
 const CHK = (label, path) => `<label class="tog"><input type="checkbox" data-path="${esc(path)}" data-rr="1" ${getPath(G, path) ? 'checked' : ''}> ${esc(label)}</label>`;
 const termFix = () => { for (const k of ['factor', 'factors']) if (!String(G.terms[k] || '').trim()) G.terms[k] = k === 'factor' ? 'Factor' : 'Factors'; };
+const enemyOpts = () => G.enemies.length ? G.enemies.map(e => [e.id, e.name]) : [['', '(no enemies yet)']];
 const statOpts = () => [['s1', G.stats.s1.name], ['s2', G.stats.s2.name]];
 const factorOpts = () => G.factors.length ? G.factors.map(f => [f.id, f.name]) : [['', `(no ${G.terms.factors.toLowerCase()})`]];
 const OPS = [['>=', 'at least'], ['<=', 'at most'], ['>', 'more than'], ['<', 'less than'], ['=', 'exactly'], ['!=', 'not']];
@@ -662,6 +712,7 @@ function condsUI(path, title) {
     if (c.type === 'stat') fields = SEL(null, p + '.stat', statOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'factor') fields = SEL(null, p + '.factor', factorOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.is', [['set', 'is on'], ['unset', 'is off']]);
+    else if (c.type === 'lastAttack') fields = F(null, p + '.name', { ph: 'attack name' });
     else if (c.type === 'chance') fields = F(null, p + '.value', { num: 1 }) + '<span class="unit">% chance</span>';
     else fields = SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 }) + (c.type === 'hour' ? '<span class="unit">(0–24)</span>' : '');
     return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(CONDS).map(([k, v]) => [k, v.label]), { kind: 'cond' })}${xBtn(path + '.list', i)}</div><div class="cf">${fields}</div></div>`;
@@ -678,7 +729,7 @@ function effectsUI(path, title = 'Effects') {
     let fields = '';
     if (e.type === 'stat') fields = SEL(null, p + '.stat', statOpts()) + SEL(null, p + '.mode', MODES) + F(null, p + '.value', { num: 1 });
     else if (e.type === 'factor') fields = SEL(null, p + '.factor', factorOpts()) + SEL(null, p + '.mode', MODES) + F(null, p + '.value', { num: 1 });
-    else if (e.type === 'gold' || e.type === 'exp') fields = SEL(null, p + '.mode', MODES) + F(null, p + '.value', { num: 1 });
+    else if (e.type === 'gold' || e.type === 'exp' || e.type === 'enemyHp') fields = SEL(null, p + '.mode', MODES) + F(null, p + '.value', { num: 1 });
     else if (e.type === 'time') fields = F(null, p + '.value', { num: 1 }) + '<span class="unit">hours</span>';
     else if (e.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.value', [['set', 'turn on'], ['unset', 'turn off']]);
     else if (e.type === 'wild') fields = SEL(null, p + '.wild', wildOpts());
@@ -755,12 +806,26 @@ function tabPlaces() {
         <div class="grid2">${F('Weapons section', 'backpack.weapons')}${F('Armour section', 'backpack.armour')}${F('Consumables section', 'backpack.consumables')}${F('Miscellaneous section', 'backpack.misc')}</div>`)}
       ${SUB(L.handbook, mediaBtn('Image / video', 'screens.handbook', 'screen'))}
       ${SUB('New day screen', `<p class="muted small">Shown behind “Day N” each morning.</p>${mediaBtn('Image / video', 'screens.newDay', 'screen')}`)}`;
-  const town = `${F('Name', 'town.name', { rr: 1 })}${F('Description', 'town.description', { area: 1 })}${mediaBtn('Town screen image / video', 'town.media', 'screen')}`;
+  const town = `${F('Name', 'town.name', { rr: 1 })}${F('Description', 'town.description', { area: 1 })}${mediaBtn('Town screen image / video', 'town.media', 'screen')}
+      ${SUB(`${G.terms.factor} reduction`, `<p class="muted small">Players pay gold to lower a ${esc(G.terms.factor.toLowerCase())} by 1. Takes no time.</p>
+        ${CHK('Offer this in town', 'town.reduce.enabled')}
+        ${G.town.reduce.enabled ? `<div class="grid2">${F('Name in town', 'town.reduce.name')}${F('Gold per point', 'town.reduce.price', { num: 1 })}</div>` : ''}`)}`;
   const wilds = `${G.wilds.map((w, i) => SECT('wild-' + w.id, w.name, '',
         `<div class="ctop"><span class="muted small">${w.owned ? 'Available from the start' : `Locked · ${esc(w.price)} gold`}</span>${xBtn('wilds', i, `Remove "${w.name}"?`)}</div>
         ${F('Name', `wilds.${i}.name`, { rr: 1 })}
         ${F('Description', `wilds.${i}.description`, { area: 1 })}
         ${mediaBtn('Image / video', `wilds.${i}.media`, 'screen')}
+        ${SUB('Enemies found here', `<p class="muted small">Exploring picks one enemy or event at random using these weights together with this place's events.</p>
+          ${w.encounters.map((en, k) => `<div class="opt"><div class="ctop">${SEL(null, `wilds.${i}.encounters.${k}.enemy`, enemyOpts())}${xBtn(`wilds.${i}.encounters`, k)}</div>
+            ${F('Likelihood weight', `wilds.${i}.encounters.${k}.weight`, { num: 1 })}
+            ${condsUI(`wilds.${i}.encounters.${k}.conds`, 'Only appears if')}</div>`).join('')}
+          <button class="btn small" data-act="addTo" data-path="wilds.${i}.encounters" data-tpl="encounter">+ Enemy</button>`)}
+        ${SUB('Boss', `${SEL('Boss enemy', `wilds.${i}.boss.enemy`, [['', '— none —'], ...enemyOpts()])}
+          ${w.boss.enemy ? `${F('Chance to be offered each time you explore (%)', `wilds.${i}.boss.chance`, { num: 1 })}
+            ${F('Offer text', `wilds.${i}.boss.prompt`, { area: 1, rows: 2, ph: 'You sense a powerful presence. Face it?' })}
+            ${CHK('Can be fought again after being beaten', `wilds.${i}.boss.repeat`)}
+            ${condsUI(`wilds.${i}.boss.conds`, 'Only offered if')}
+            <p class="muted small">Beating a boss gives one ${esc(G.terms.trophy.toLowerCase())}.</p>` : ''}`)}
         ${CHK('Available from the start', `wilds.${i}.owned`)}
         ${w.owned ? '' : F('Shop price (gold)', `wilds.${i}.price`, { num: 1, rr: 1 })}`, 'item')).join('') || '<p class="muted">No wild locations.</p>'}
       <button class="btn" style="margin-top:12px" data-act="addTo" data-path="wilds" data-tpl="wild">+ Add wild location</button>`;
@@ -840,6 +905,93 @@ function csDetail() {
     <div class="sec"><h3>Add a step</h3><div class="addgrid">${STEP_TYPES.map(([t, l]) => `<button class="btn small" data-act="addStep" data-t="${t}">${l}</button>`).join('')}</div></div>
     <div class="sec row"><button class="btn small" data-act="dupCs">Duplicate cutscene</button><button class="btn small danger" data-act="delCs">Delete cutscene</button></div>`;
 }
+function tabBattle() {
+  return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
+      F('Base attack damage', 'battle.playerAttack', { num: 1 })) +
+    SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `A type 2 attack's amount = power × (1 + ${G.terms.factor.toLowerCase()} value × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
+      F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
+    SECT('b-trophy', G.terms.trophies, 'Earned by beating a boss. Use the condition “' + G.terms.trophies + ' owned” to gate progress.',
+      `<div class="grid2">${F('Singular', 'terms.trophy', { rr: 1 })}${F('Plural', 'terms.trophies', { rr: 1 })}</div>`) +
+    SECT('b-defeat', 'Defeat screen', 'Shown when a loss becomes a defeat. The player can restart the day or restart from Day 1.',
+      `${F('Title', 'battle.defeatTitle')}${mediaBtn('Image / video', 'battle.defeatMedia', 'screen')}`);
+}
+function tabEnemies() {
+  if (editEnemy) return enemyDetail();
+  return `<div class="sec"><h3>Enemies</h3><p class="muted">Add enemies here, then place them in wild locations (Places tab) as normal enemies or bosses.</p>
+    ${G.enemies.map(e => `<div class="item"><div class="row sb">${MEDIA.get(e.media) ? thumbHTML(e.media) : '<span class="th ph">⚔</span>'}
+      <div style="flex:1"><b>${esc(e.name)}</b><div class="muted small">${esc(e.hp)} HP · ${e.phases.length} phase${e.phases.length === 1 ? '' : 's'}</div></div>
+      <button class="btn small" data-act="testBattle" data-id="${esc(e.id)}" aria-label="Test battle">⚔</button>
+      <button class="btn small gold" data-act="openEnemy" data-id="${esc(e.id)}">Edit</button></div></div>`).join('') || '<p class="muted">No enemies yet.</p>'}
+    <button class="btn gold" style="margin-top:12px" data-act="newEnemy">+ New enemy</button></div>`;
+}
+function attackUI(a, p, arr, i) {
+  const t2 = String(a.type) === '2', s1 = G.stats.s1.name, s2 = G.stats.s2.name;
+  return SECT('atk-' + a.id, a.name || 'Attack', '', `
+    <div class="ctop"><span class="muted small">${t2 ? 'Raises ' + esc(s2) : 'Lowers ' + esc(s1)} · power ${esc(a.power)}</span>${xBtn(arr, i)}</div>
+    <div class="grid2">${F('Name', p + '.name', { rr: 1 })}${SEL('Type', p + '.type', [['1', `Type 1 · lowers ${s1}`], ['2', `Type 2 · raises ${s2}`]])}</div>
+    <div class="grid2">${F('Power', p + '.power', { num: 1, rr: 1 })}${F('Likelihood weight', p + '.weight', { num: 1 })}</div>
+    ${t2 ? SEL(`${G.terms.factor} tag`, p + '.factor', factorOpts()) : ''}
+    ${F('Battle text', p + '.text', { area: 1, rows: 2, ph: '{enemy} uses ' + (a.name || 'an attack') + '!' })}
+    <div class="grid2">${mediaBtn('Image / video during attack', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
+    ${condsUI(p + '.conds', 'Only used if')}
+    ${effectsUI(p + '.effects', 'Extra effects when it hits')}
+    ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
+}
+function phaseUI(e, ep, ph, k) {
+  const p = `${ep}.phases.${k}`, s1 = G.stats.s1.name, s2 = G.stats.s2.name;
+  const pOpts = e.phases.map((x, j) => [x.id, `${j + 1}. ${x.name}`]);
+  return SECT('ph-' + ph.id, `${k + 1}. ${ph.name}`, '', `
+    <div class="ctop"><span class="muted small">${ph.attacks.length} attack${ph.attacks.length === 1 ? '' : 's'}</span>${e.phases.length > 1 ? xBtn(ep + '.phases', k, `Delete phase "${ph.name}"?`) : ''}</div>
+    ${F('Phase name', p + '.name', { rr: 1 })}
+    ${mediaBtn('Enemy image / video in this phase (blank = enemy default)', p + '.media', 'screen')}
+    ${SEL('Cutscene when this phase starts', p + '.introCutscene', csOpts())}
+    ${SUB('Attacks', `<p class="muted small">Each enemy turn picks one attack at random, using the weights, from those whose conditions are met.</p>
+      ${ph.attacks.map((a, i) => attackUI(a, `${p}.attacks.${i}`, `${p}.attacks`, i)).join('')}
+      <button class="btn small" data-act="addTo" data-path="${p}.attacks" data-tpl="attack">+ Attack</button>`)}
+    ${SUB(`When ${s1} hits 0`, `${SEL(null, p + '.s1Zero.action', [['loss', 'The player loses'], ['phase', `Change phase (${s1} set to 1)`]])}
+      ${ph.s1Zero.action === 'phase' ? SEL('Go to phase', p + '.s1Zero.to', pOpts) : ''}`)}
+    ${SUB(`When ${s2} hits max`, `${SEL(null, p + '.s2Max.action', [['loss', 'The player loses'], ['phase', 'Change phase']])}
+      ${ph.s2Max.action === 'phase' ? `<div class="grid2">${SEL('Go to phase', p + '.s2Max.to', pOpts)}${F(`Reset ${s2} to`, p + '.s2Max.resetTo', { num: 1 })}</div>` : ''}
+      ${effectsUI(p + '.s2Max.effects', `Also apply (e.g. change ${G.terms.factors.toLowerCase()})`)}`)}
+    ${SUB('Phase changes', `<p class="muted small">Checked after every action; the first whose conditions are met happens. Needs at least one condition.</p>
+      ${ph.transitions.map((t, i) => `<div class="opt"><div class="ctop"><b>Change to</b>${xBtn(p + '.transitions', i)}</div>
+        ${SEL(null, `${p}.transitions.${i}.to`, pOpts)}${condsUI(`${p}.transitions.${i}.conds`, 'When')}</div>`).join('')}
+      <button class="btn small" data-act="addTo" data-path="${p}.transitions" data-tpl="transition">+ Phase change</button>`)}`, 'item');
+}
+function enemyDetail() {
+  const ei = G.enemies.findIndex(e => e.id === editEnemy);
+  if (ei < 0) { editEnemy = null; return tabEnemies(); }
+  const e = G.enemies[ei], ep = `enemies.${ei}`;
+  return `<div class="sec"><div class="row sb"><button class="btn small" data-act="closeEnemy">‹ All enemies</button><button class="btn small gold" data-act="testBattle" data-id="${esc(e.id)}">⚔ Test battle</button></div>
+      <p class="muted small" style="margin:8px 0 0">Test battles use your current run's stats (or a fresh one) and don't save anything.</p></div>
+    ${SECT('en-basic', 'Basics', '', `${F('Name', ep + '.name', { rr: 1 })}${F('Description (shown in the handbook)', ep + '.description', { area: 1 })}
+      ${F('Active times (shown in the handbook)', ep + '.active', { ph: 'e.g. Night, 8pm–6am' })}
+      <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
+      <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
+      ${SEL('Cutscene when the battle starts', ep + '.introCutscene', csOpts())}`)}
+    ${SECT('en-phases', 'Phases', 'The battle starts in phase 1. Each phase has its own attacks, image, and rules for when your stats run out.',
+      e.phases.map((ph, k) => phaseUI(e, ep, ph, k)).join('') + `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.phases" data-tpl="phase">+ Phase</button>`)}
+    ${SECT('en-trig', 'Battle dialogue & triggers', 'Checked after every action. Use them for lines like “You look tired…” when stats or ' + G.terms.factors.toLowerCase() + ' change, or for gimmicks.',
+      e.triggers.map((t, i) => `<div class="opt"><div class="ctop"><b>${esc(t.name)}</b>${xBtn(ep + '.triggers', i)}</div>
+        ${F('Name (for you)', `${ep}.triggers.${i}.name`, { rr: 1 })}
+        ${F('Line shown in battle', `${ep}.triggers.${i}.text`, { area: 1, rows: 2, ph: '{enemy}: You look tired…' })}
+        ${condsUI(`${ep}.triggers.${i}.conds`, 'When')}
+        ${CHK('Only once per battle', `${ep}.triggers.${i}.once`)}
+        ${effectsUI(`${ep}.triggers.${i}.effects`, 'Effects')}
+        ${SEL('Cutscene', `${ep}.triggers.${i}.cutscene`, csOpts())}</div>`).join('') +
+      `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.triggers" data-tpl="trigger">+ Trigger</button>`)}
+    ${SECT('en-rewards', 'Rewards for winning', '', `<div class="grid2">${F('EXP min', ep + '.expMin', { num: 1 })}${F('EXP max', ep + '.expMax', { num: 1 })}${F('Gold min', ep + '.goldMin', { num: 1 })}${F('Gold max', ep + '.goldMax', { num: 1 })}</div>
+      <p class="muted small">Material drops come with items in step 4.</p>
+      ${effectsUI(ep + '.victoryEffects', 'Extra effects')}
+      ${SEL('Victory cutscene', ep + '.victoryCutscene', csOpts())}`)}
+    ${SECT('en-loss', 'Losing to this enemy', 'Happens when a phase’s rule says “The player loses”.', `${SEL('Loss cutscene', ep + '.loss.cutscene', csOpts())}
+      ${SEL('Does the loss become a defeat?', ep + '.loss.defeat', [['never', 'Never — the player survives'], ['always', 'Always — defeat'], ['conds', 'Only if…']])}
+      ${e.loss.defeat === 'conds' ? condsUI(ep + '.loss.defeatConds', 'Defeat if') : ''}
+      ${e.loss.defeat !== 'never' ? SEL('Defeat cutscene', ep + '.loss.defeatCutscene', csOpts()) : ''}
+      ${effectsUI(ep + '.loss.effects', 'If they survive, apply')}
+      <p class="muted small">A survived loss sends the player home with at least 1 ${esc(G.stats.s1.name)} and below max ${esc(G.stats.s2.name)}.</p>`)}
+    <div class="sec row"><button class="btn small" data-act="dupEnemy">Duplicate enemy</button><button class="btn small danger" data-act="delEnemy">Delete enemy</button></div>`;
+}
 function whereOpts() {
   return [...G.wilds.map(w => ['wild:' + w.id, 'Exploring ' + w.name]), ['home', 'Returning home'], ['town', 'Arriving in ' + G.town.name], ['sleep', 'Going to sleep'], ['morning', 'Start of each day']];
 }
@@ -871,7 +1023,7 @@ function tabTime() {
 }
 function editorBody() {
   termFix();
-  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, time: tabTime }[editTab] || tabGame)();
+  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, enemies: tabEnemies, battle: tabBattle, time: tabTime }[editTab] || tabGame)();
 }
 function renderEditor() {
   const scroll = window.scrollY;
@@ -992,14 +1144,14 @@ function makeRun() {
     s1: G.stats.s1.max, s2: 0, factors,
     gold: num(G.player.startGold), exp: 0,
     ownedWilds: G.wilds.filter(w => w.owned).map(w => w.id),
-    inventory: [], flags: {}, seen: {}, started: Date.now(),
+    inventory: [], flags: {}, seen: {}, encountered: {}, kills: {}, trophies: [], started: Date.now(),
   };
 }
 function snapshotDay() { const c = clone(S); delete c.dayStart; S.dayStart = c; }
 function reconcile() {
   S.s1 = clamp(num(S.s1), 0, G.stats.s1.max);
   S.s2 = clamp(num(S.s2), 0, G.stats.s2.max);
-  S.flags = S.flags || {}; S.seen = S.seen || {};
+  S.flags = S.flags || {}; S.seen = S.seen || {}; S.encountered = S.encountered || {}; S.kills = S.kills || {}; S.trophies = S.trophies || [];
   for (const f of G.factors) if (S.factors[f.id] === undefined) S.factors[f.id] = num(f.start);
   const ids = new Set(G.wilds.map(w => w.id));
   S.ownedWilds = S.ownedWilds.filter(id => ids.has(id));
@@ -1059,15 +1211,15 @@ async function startNewRun() {
 }
 async function startDay() { renderPlay(); await runEvent('morning'); renderPlay(); }
 
-function hud() {
+function hud(st = S) {
   const t = G.time, span = Math.max(1, t.dayEnd - t.dayStart);
-  const prog = clamp((S.hour - t.dayStart) / span, 0, 1) * 100;
-  const s1p = (S.s1 / G.stats.s1.max) * 100, s2p = (S.s2 / G.stats.s2.max) * 100;
+  const prog = clamp((st.hour - t.dayStart) / span, 0, 1) * 100;
+  const s1p = (st.s1 / G.stats.s1.max) * 100, s2p = (st.s2 / G.stats.s2.max) * 100;
   return `<div class="hud">
-    <div class="clock"><b>Day ${esc(S.day)} · ${esc(fmtHour(S.hour))}</b><span class="gold">${esc(S.gold)} gold</span></div>
+    <div class="clock"><b>Day ${esc(st.day)} · ${esc(fmtHour(st.hour))}</b><span class="gold">${esc(st.gold)} gold</span></div>
     <div class="daybar" aria-label="Time of day"><i style="width:${prog}%"></i></div>
-    <div class="meter"><div class="lbl"><span>${esc(G.stats.s1.name)}</span><span>${esc(S.s1)} / ${esc(G.stats.s1.max)}</span></div><div class="bar"><i style="width:${s1p}%;background:var(--s1)"></i></div></div>
-    <div class="meter"><div class="lbl"><span>${esc(G.stats.s2.name)}</span><span>${esc(S.s2)} / ${esc(G.stats.s2.max)}</span></div><div class="bar"><i style="width:${s2p}%;background:var(--s2)"></i></div></div>
+    <div class="meter"><div class="lbl"><span>${esc(G.stats.s1.name)}</span><span>${esc(st.s1)} / ${esc(G.stats.s1.max)}</span></div><div class="bar"><i style="width:${s1p}%;background:var(--s1)"></i></div></div>
+    <div class="meter"><div class="lbl"><span>${esc(G.stats.s2.name)}</span><span>${esc(st.s2)} / ${esc(G.stats.s2.max)}</span></div><div class="bar"><i style="width:${s2p}%;background:var(--s2)"></i></div></div>
   </div>`;
 }
 // An image or looping (muted) video for a screen; empty string if none is set.
@@ -1091,7 +1243,7 @@ function renderPlay(view) {
     media = G.town.media;
     place = `<h2>${esc(G.town.name)}</h2>${G.town.description ? `<p class="muted">${esc(G.town.description)}</p>` : ''}`;
     menu = `<button class="btn" disabled>Shop <span class="k">step 4</span></button>
-            <button class="btn" disabled>${esc(G.terms.factor)} reduction <span class="k">step 3</span></button>
+            ${G.town.reduce.enabled ? `<button class="btn" data-act="reduce">${esc(G.town.reduce.name || G.terms.factor + ' reduction')}</button>` : ''}
             <button class="btn" data-act="leaveTown">${esc(L.returnHome)} <span class="k">+1 h</span></button>`;
   } else {
     media = G.home.media;
@@ -1132,14 +1284,245 @@ function dayIntro(then, sub) {
   d.addEventListener('click', () => { d.querySelectorAll('video').forEach(v => v.pause()); d.remove(); then(); }, { once: true });
   document.body.appendChild(d);
 }
+function weighted(list, wf) {
+  const total = list.reduce((t, x) => t + Math.max(0, num(wf(x), 1)), 0);
+  if (total <= 0) return null;
+  let r = Math.random() * total;
+  for (const x of list) { r -= Math.max(0, num(wf(x), 1)); if (r < 0) return x; }
+  return list[list.length - 1];
+}
+const enemyById = id => G.enemies.find(e => e.id === id);
 async function explore(id) {
   const w = G.wilds.find(x => x.id === id); if (!w) return;
-  const happened = await runEvent('wild:' + id);
-  if (!happened) {
-    await sheet({ title: w.name, html: `${screenMedia(w.media, 'smedia')}${w.description ? `<p>${esc(w.description)}</p>` : ''}<p class="muted">You explore for a while, but nothing happens. (Add events for this place in the editor's Events tab. Enemies come in step 3.)</p>`,
+  S.trophies = S.trophies || [];
+  const boss = w.boss || {}, be = enemyById(boss.enemy);
+  if (be && (boss.repeat || !S.trophies.includes(be.id)) && condsTrue(boss.conds, S) && Math.random() * 100 < num(boss.chance)) {
+    const fight = await sheet({ title: be.name, html: `${screenMedia(be.media, 'smedia')}<p>${esc(fillText(boss.prompt || 'You sense a powerful presence. Face it?', S))}</p>`,
+      buttons: [{ label: 'Fight', cls: 'gold', value: true }, { label: 'Not now', value: false }] });
+    if (fight) return afterBattle(await runBattle(be.id, S, { boss: true }));
+  }
+  const pool = [
+    ...G.events.filter(ev => eligible(ev, 'wild:' + id)).map(ev => ({ w: ev.weight, ev })),
+    ...(w.encounters || []).filter(en => enemyById(en.enemy) && condsTrue(en.conds, S)).map(en => ({ w: en.weight, en })),
+  ];
+  const pick = weighted(pool, x => x.w);
+  if (pick && pick.ev) {
+    S.seen[pick.ev.id] = S.day;
+    await playCutscene(pick.ev.cutscene, S); await saveRun();
+  } else if (pick && pick.en) {
+    return afterBattle(await runBattle(pick.en.enemy, S));
+  } else {
+    await sheet({ title: w.name, html: `${screenMedia(w.media, 'smedia')}${w.description ? `<p>${esc(w.description)}</p>` : ''}<p class="muted">You explore for a while, but nothing happens.</p>`,
       buttons: [{ label: G.labels.returnHome, cls: 'gold', value: 1 }] });
   }
   await passHours(1); await arriveHome();
+}
+async function afterBattle(r) {
+  await saveRun();
+  if (r === 'defeat') return defeatScreen();
+  await passHours(1); await arriveHome();
+}
+
+// =====================================================================
+// BATTLE ENGINE
+// =====================================================================
+const rint = (a, b) => { a = num(a); b = num(b, a); if (b < a) [a, b] = [b, a]; return Math.floor(a + Math.random() * (b - a + 1)); };
+function runBattle(enemyId, st, opts = {}) {
+  const e = enemyById(enemyId);
+  if (!e || !e.phases.length) { toast('This enemy is not set up yet'); return Promise.resolve('flee'); }
+  st.encountered = st.encountered || {}; st.kills = st.kills || {}; st.trophies = st.trophies || [];
+  st.encountered[e.id] = true;
+  const B = BATTLE = { enemy: e, st, pi: 0, hp: num(e.hp, 1), turn: 1, last: '', fired: new Set(), defending: false, flash: '', shown: null, boss: !!opts.boss, preview: !!opts.preview, onAct: null, onNext: null };
+  const max1 = G.stats.s1.max, max2 = G.stats.s2.max;
+  const phase = () => e.phases[B.pi] || e.phases[0];
+
+  app.innerHTML = `<div class="hudwrap"></div>
+    <div class="foe" data-act="bnext"><div class="fstage"></div>
+      <div class="finfo"><div class="row sb"><b>${esc(e.name)}</b><span class="muted small" id="bphase"></span></div>
+      <div class="bar hp"><i id="bhp"></i></div><div class="muted small" id="bhpt"></div></div></div>
+    <div class="bmsg" data-act="bnext" id="bmsg"></div>
+    <div class="acts" id="acts">
+      <button class="btn gold" data-act="bact" data-v="attack">Attack</button>
+      <button class="btn" data-act="bact" data-v="defend">Defend</button>
+      <button class="btn" data-act="bact" data-v="backpack">${esc(G.labels.backpack)}</button>
+      <button class="btn" data-act="bact" data-v="flee">Flee</button></div>`;
+  const stage = app.querySelector('.fstage'), msgEl = app.querySelector('#bmsg'), acts = app.querySelector('#acts');
+  function refresh() {
+    app.querySelector('.hudwrap').innerHTML = hud(st);
+    const pct = clamp(B.hp / Math.max(1, num(e.hp, 1)), 0, 1) * 100;
+    app.querySelector('#bhp').style.width = pct + '%';
+    app.querySelector('#bhpt').textContent = `${Math.max(0, B.hp)} / ${num(e.hp, 1)} HP`;
+    app.querySelector('#bphase').textContent = e.phases.length > 1 ? phase().name : '';
+    const m = B.flash || phase().media || e.media;
+    if (m !== B.shown) { B.shown = m; stage.querySelectorAll('video').forEach(v => v.pause()); stage.innerHTML = screenMedia(m, 'fmedia') || `<div class="fmedia none">⚔</div>`; }
+  }
+  const say = text => new Promise(res => {
+    acts.hidden = true; msgEl.classList.add('wait');
+    msgEl.textContent = text; B.onNext = () => { msgEl.classList.remove('wait'); res(); };
+  });
+  const chooseAct = () => new Promise(res => { acts.hidden = false; msgEl.classList.remove('wait'); msgEl.textContent = `What will you do?`; B.onAct = res; });
+  const play = async id => { if (id && findCs(id)) { await playCutscene(id, st); refresh(); } };
+  const sound = id => { if (id && MEDIA.get(id)) try { new Audio(murl(id)).play().catch(() => {}); } catch (x) {} };
+  async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
+
+  async function enterPhase(i, first) {
+    B.pi = i; refresh();
+    const ph = phase();
+    if (!first && !findCs(ph.introCutscene)) await say(`${e.name} changes… (${ph.name})`);
+    await play(ph.introCutscene);
+  }
+  const phaseIndex = id => e.phases.findIndex(p => p.id === id);
+  async function win() {
+    B.hp = 0; refresh();
+    await play(e.victoryCutscene);
+    const exp = rint(e.expMin, e.expMax), gold = rint(e.goldMin, e.goldMax);
+    st.exp = num(st.exp) + exp; st.gold = num(st.gold) + gold;
+    st.kills[e.id] = num(st.kills[e.id]) + 1;
+    applyEffects(e.victoryEffects, st);
+    let extra = '';
+    if (B.boss) { if (!st.trophies.includes(e.id)) st.trophies.push(e.id); else st.trophies.push(e.id + ':' + uid()); extra = `, +1 ${G.terms.trophy}`; }
+    refresh();
+    await say(`${e.name} is defeated! +${exp} EXP, +${gold} gold${extra}.`);
+    return 'win';
+  }
+  async function lose() {
+    refresh();
+    await play(e.loss.cutscene);
+    const defeat = e.loss.defeat === 'always' || (e.loss.defeat === 'conds' && condsTrue(e.loss.defeatConds, st));
+    if (defeat) { await play(e.loss.defeatCutscene); return 'defeat'; }
+    applyEffects(e.loss.effects, st);
+    st.s1 = clamp(st.s1, 1, max1); st.s2 = clamp(st.s2, 0, Math.max(0, max2 - 1));
+    refresh();
+    await say('You stagger home…');
+    return 'loss';
+  }
+  async function checkStats() {
+    const ph = phase();
+    if (st.s1 <= 0) {
+      const j = phaseIndex(ph.s1Zero.to);
+      if (ph.s1Zero.action === 'phase' && j >= 0 && j !== B.pi) { st.s1 = 1; await enterPhase(j); }
+      else return lose();
+    }
+    if (st.s2 >= max2) {
+      await effects(ph.s2Max.effects);
+      const j = phaseIndex(ph.s2Max.to);
+      if (ph.s2Max.action === 'phase' && j >= 0 && j !== B.pi) { st.s2 = clamp(num(ph.s2Max.resetTo), 0, max2 - 1); await enterPhase(j); }
+      else return lose();
+    }
+    return null;
+  }
+  // After any action: enemy HP, stat limits, phase changes, triggers.
+  async function settle() {
+    for (let loop = 0; loop < 6; loop++) {
+      if (B.hp <= 0) return win();
+      const r = await checkStats(); if (r) return r;
+      let changed = false;
+      for (const t of phase().transitions) {
+        const j = phaseIndex(t.to);
+        if (j >= 0 && j !== B.pi && t.conds.list.length && condsTrue(t.conds, st)) { await enterPhase(j); changed = true; break; }
+      }
+      for (const t of e.triggers) {
+        if (t.once && B.fired.has(t.id)) continue;
+        if (!condsTrue(t.conds, st)) continue;
+        B.fired.add(t.id); changed = changed || !t.once;
+        if (t.text) await say(fillText(t.text, st));
+        await effects(t.effects);
+        await play(t.cutscene);
+      }
+      if (!changed) break;
+    }
+    if (B.hp <= 0) return win();
+    return checkStats();
+  }
+  async function enemyTurn() {
+    const list = phase().attacks.filter(a => condsTrue(a.conds, st));
+    const a = weighted(list, x => x.weight);
+    if (!a) { await say(`${e.name} watches you carefully.`); return null; }
+    B.last = a.name;
+    const t2 = String(a.type) === '2';
+    let amt = num(a.power);
+    if (t2) amt = amt * (1 + num(st.factors[a.factor]) * num(G.battle.factorScale) / 100);
+    if (B.defending) amt = amt / 2;
+    amt = Math.max(0, Math.round(amt));
+    if (t2) st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
+    B.flash = a.media || ''; refresh(); sound(a.sound);
+    const statName = t2 ? G.stats.s2.name : G.stats.s1.name;
+    await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
+    await effects(a.effects);
+    await play(a.cutscene);
+    B.flash = ''; refresh();
+    return null;
+  }
+
+  return (async () => {
+    try {
+      refresh();
+      await play(e.introCutscene);
+      await enterPhase(0, true);
+      await say(`${B.boss ? 'Boss battle! ' : ''}${e.name} appears!`);
+      let r = await settle(); if (r) return r;
+      for (;;) {
+        B.defending = false;
+        const act = await chooseAct();
+        if (act === 'backpack') { await sheet({ title: G.labels.backpack, html: `${screenMedia(G.screens.backpack, 'smedia')}<p class="muted">Weapons, armour and consumables arrive in step 4. Opening the backpack doesn't use your turn.</p>`, buttons: [{ label: 'Close', value: 1 }] }); continue; }
+        if (act === 'attack') {
+          const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
+          B.hp = Math.max(0, B.hp - dmg); B.flash = e.hurtMedia || ''; refresh();
+          await say(`You attack ${e.name} for ${dmg} damage.`);
+          B.flash = ''; refresh();
+        } else if (act === 'defend') {
+          B.defending = true; await say('You brace yourself. The next attack is halved.');
+        } else if (act === 'flee') {
+          if (Math.random() * 100 < num(e.fleeChance)) { await say('You got away safely!'); return 'flee'; }
+          await say("You couldn't get away!");
+        }
+        r = await settle(); if (r) return r;
+        r = await enemyTurn(); if (r) return r;
+        r = await settle(); if (r) return r;
+        B.turn++;
+      }
+    } finally { stage.querySelectorAll('video').forEach(v => v.pause()); BATTLE = null; }
+  })();
+}
+async function testBattle(id) {
+  if (saveTimer) await flushSave();
+  const e = enemyById(id); if (!e) return;
+  const ex = await DB.get('saves', G.id);
+  const st = ex || makeRun();
+  for (const f of G.factors) if (st.factors[f.id] === undefined) st.factors[f.id] = num(f.start);
+  st.flags = st.flags || {};
+  st.s1 = clamp(num(st.s1), 1, G.stats.s1.max); st.s2 = clamp(num(st.s2), 0, G.stats.s2.max - 1);
+  window.scrollTo(0, 0);
+  const r = await runBattle(id, st, { preview: true });
+  toast({ win: 'Test battle: you won', loss: 'Test battle: you lost (survived)', defeat: 'Test battle: defeat', flee: 'Test battle: you fled' }[r] + ' — nothing was saved', 3500);
+  renderEditor();
+}
+function defeatScreen() {
+  const d = document.createElement('div');
+  d.className = 'dayin defeat';
+  d.innerHTML = `${screenMedia(G.battle.defeatMedia, 'dmedia')}<h1>${esc(G.battle.defeatTitle || 'Defeat')}</h1><p>Day ${esc(S.day)}</p>
+    <div class="dbtns"><button class="btn gold" data-d="day">Restart day ${esc(S.day)}</button><button class="btn" data-d="one">Restart from Day 1</button><button class="btn" data-d="quit">Quit to games</button></div>`;
+  d.addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-d]'); if (!b) return;
+    d.querySelectorAll('video').forEach(v => v.pause()); d.remove();
+    const snap = S.dayStart; S = clone(snap); S.dayStart = snap; await saveRun();
+    if (b.dataset.d === 'day') dayIntro(startDay);
+    else if (b.dataset.d === 'one') startNewRun();
+    else showLauncher();
+  });
+  document.body.appendChild(d);
+}
+async function reduceFactors() {
+  const R = G.town.reduce, price = Math.max(0, num(R.price));
+  for (;;) {
+    const html = `<p class="muted">${esc(price)} gold per point. You have ${esc(S.gold)} gold.</p>` + G.factors.map(f => {
+      const v = num(S.factors[f.id]), ok = v > 0 && S.gold >= price;
+      return `<div class="item row sb"><span>${esc(f.name)}</span><b>${esc(v)}</b><button class="btn small${ok ? ' gold' : ''}" data-val="${esc(f.id)}" ${ok ? '' : 'disabled'}>−1</button></div>`;
+    }).join('');
+    const id = await sheet({ title: R.name || G.terms.factor + ' reduction', html, buttons: [{ label: 'Done', value: null }] });
+    if (!id) return;
+    if (num(S.factors[id]) > 0 && S.gold >= price) { S.factors[id] = num(S.factors[id]) - 1; S.gold -= price; await saveRun(); renderPlay(); }
+  }
 }
 async function rest() {
   const b1 = S.s1, b2 = S.s2;
@@ -1155,13 +1538,37 @@ function backpack() {
     `<div class="item"><h3>${esc(c)}</h3><p class="muted small" style="margin:4px 0 0">Empty.</p></div>`).join('') +
     `<p class="muted small">Items arrive in step 4.</p>`, buttons: [{ label: 'Close', value: 1 }] });
 }
-function handbook() {
-  sheet({ title: G.labels.handbook, html: `${screenMedia(G.screens.handbook, 'smedia')}
+function enemyMediaIds(e) {
+  const out = new Set();
+  const add = id => { const m = id && MEDIA.get(id); if (m && m.kind !== 'audio') out.add(id); };
+  const addCs = id => { const c = findCs(id); if (c) c.steps.forEach(st => add(st.media)); };
+  add(e.media); add(e.hurtMedia); addCs(e.introCutscene); addCs(e.victoryCutscene); addCs(e.loss.cutscene); addCs(e.loss.defeatCutscene);
+  e.phases.forEach(p => { add(p.media); addCs(p.introCutscene); p.attacks.forEach(a => { add(a.media); addCs(a.cutscene); }); });
+  e.triggers.forEach(t => addCs(t.cutscene));
+  return [...out];
+}
+async function enemyInfo(e) {
+  const where = G.wilds.filter(w => (w.encounters || []).some(x => x.enemy === e.id) || (w.boss && w.boss.enemy === e.id)).map(w => w.name + (w.boss && w.boss.enemy === e.id ? ' (boss)' : ''));
+  const gal = enemyMediaIds(e);
+  const v = await sheet({ title: e.name, html: `${screenMedia(e.media, 'smedia')}
+    ${e.description ? `<p>${esc(e.description)}</p>` : ''}
+    <div class="item"><div class="row sb"><span>Found in</span><b>${esc(where.join(', ') || 'Unknown')}</b></div>
+    <div class="row sb" style="margin-top:6px"><span>Most active</span><b>${esc(e.active || 'Unknown')}</b></div>
+    <div class="row sb" style="margin-top:6px"><span>Defeated</span><b>${esc(num((S.kills || {})[e.id]))}×</b></div></div>
+    <h3 style="margin-top:14px">Gallery</h3><div class="mgrid">${gal.map(id => `<button class="mcell" data-val="${esc(id)}">${thumbHTML(id)}</button>`).join('') || '<p class="muted small">Nothing yet.</p>'}</div>`,
+    buttons: [{ label: 'Close', value: null }] });
+  if (v) { await sheet({ title: e.name, html: screenMedia(v, 'smedia big'), buttons: [{ label: 'Back', value: 1 }] }); return enemyInfo(e); }
+}
+async function handbook() {
+  const seen = G.enemies.filter(e => (S.encountered || {})[e.id]);
+  const v = await sheet({ title: G.labels.handbook, html: `${screenMedia(G.screens.handbook, 'smedia')}
     <div class="item"><h3>${esc(G.terms.factors)}</h3>${G.factors.map(f => `<div class="row sb" style="margin-top:6px"><span>${esc(f.name)}</span><b>${esc(S.factors[f.id] ?? 0)}</b></div>`).join('') || '<p class="muted small">None.</p>'}</div>
-    <div class="item"><h3>Progress</h3><div class="row sb" style="margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div></div>
+    <div class="item"><h3>Progress</h3><div class="row sb" style="margin-top:6px"><span>Experience</span><b>${esc(S.exp)}</b></div>
+      <div class="row sb" style="margin-top:6px"><span>${esc(G.terms.trophies)}</span><b>${esc((S.trophies || []).length)}</b></div></div>
     <div class="item"><h3>Skill tree</h3><p class="muted small" style="margin:4px 0 0">Coming in step 5.</p></div>
-    <div class="item"><h3>Enemies</h3><p class="muted small" style="margin:4px 0 0">None encountered yet.</p></div>`,
-    buttons: [{ label: 'Close', value: 1 }] });
+    <div class="item"><h3>Enemies</h3>${seen.map(e => `<button class="mbtn" style="margin-top:8px" data-val="${esc(e.id)}">${MEDIA.get(e.media) ? thumbHTML(e.media) : '<span class="th ph">⚔</span>'}<span>${esc(e.name)}</span></button>`).join('') || '<p class="muted small" style="margin:4px 0 0">None encountered yet.</p>'}</div>`,
+    buttons: [{ label: 'Close', value: null }] });
+  if (v) { const e = enemyById(v); if (e) { await enemyInfo(e); return handbook(); } }
 }
 async function pause() {
   const c = await sheet({ title: 'Menu', buttons: [
@@ -1191,7 +1598,7 @@ app.addEventListener('click', async e => {
     case 'play': return openPlay(id);
     case 'more': return moreMenu(id);
     // editor
-    case 'tab': editTab = b.dataset.tab; editCs = null; window.scrollTo(0, 0); return renderEditor();
+    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; window.scrollTo(0, 0); return renderEditor();
     case 'playThis': await flushSave(); return openPlay(G.id);
     case 'addTo': getPath(G, path).push(tpl(b.dataset.tpl)); scheduleSave(); return rerender();
     case 'delAt': {
@@ -1219,6 +1626,19 @@ app.addEventListener('click', async e => {
       G.cutscenes = G.cutscenes.filter(x => x.id !== c.id); editCs = null; scheduleSave(); return rerender();
     }
     case 'preview': return preview(id);
+    case 'newEnemy': { const e = tpl('enemy'); G.enemies.push(e); editEnemy = e.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'openEnemy': editTab = 'enemies'; editEnemy = id; window.scrollTo(0, 0); return rerender();
+    case 'closeEnemy': editEnemy = null; window.scrollTo(0, 0); return rerender();
+    case 'dupEnemy': { const e = reId(clone(G.enemies.find(x => x.id === editEnemy))); e.name += ' copy'; G.enemies.push(e); editEnemy = e.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'delEnemy': {
+      const e = G.enemies.find(x => x.id === editEnemy);
+      if (!(await ask(`Delete "${e.name}"?`, 'Wild locations using it will stop spawning it.', 'Delete', 'danger'))) return;
+      G.enemies = G.enemies.filter(x => x.id !== e.id); editEnemy = null; scheduleSave(); return rerender();
+    }
+    case 'testBattle': return testBattle(id);
+    case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
+    case 'bnext': if (BATTLE && BATTLE.onNext) { const f = BATTLE.onNext; BATTLE.onNext = null; f(); } return;
+    case 'reduce': return guarded(reduceFactors);
     // play
     case 'pv': return renderPlay(b.dataset.v || undefined);
     case 'goWild': return guarded(() => explore(id));
