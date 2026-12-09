@@ -487,7 +487,7 @@ function playCutscene(id, st, opts = {}) {
     if (!cs) return resolve();
     const ov = document.createElement('div');
     ov.className = 'cs';
-    ov.innerHTML = `<div class="cs-media"></div>
+    ov.innerHTML = `<div class="cs-media stg"></div>
       <div class="cs-top">${opts.preview ? '<span class="cs-tag">Preview</span>' : '<span></span>'}<button class="cs-skip">Skip ⏭</button></div>
       <div class="cs-bottom"><div class="cs-choices"></div>
         <div class="cs-box"><div class="cs-name"></div><div class="cs-text"></div><div class="cs-more">▼</div></div></div>`;
@@ -502,15 +502,9 @@ function playCutscene(id, st, opts = {}) {
       if (target === cur) return;
       cur = target;
       mediaEl.querySelectorAll('video').forEach(v => v.pause());
-      mediaEl.innerHTML = '';
-      const rec = target && MEDIA.get(target);
-      if (!rec) return;
-      if (rec.kind === 'image') { const img = new Image(); img.src = murl(target); img.alt = ''; mediaEl.appendChild(img); }
-      else if (rec.kind === 'video') {
-        const v = document.createElement('video');
-        v.src = murl(target); v.loop = true; v.muted = true; v.playsInline = true; v.autoplay = true; v.setAttribute('playsinline', '');
-        mediaEl.appendChild(v); v.play().catch(() => {});
-      }
+      mediaEl.innerHTML = target ? stageInner(target) : '';
+      const v = mediaEl.querySelector('video');
+      if (v) { v.muted = true; v.play().catch(() => {}); }
     }
     function videoSound(on) {
       const v = mediaEl.querySelector('video'); if (!v) return;
@@ -1211,7 +1205,34 @@ async function mediaInfo(id) {
     : m.kind === 'video' ? `<video class="prev" src="${esc(u)}" controls playsinline loop muted autoplay></video>`
     : `<audio controls src="${esc(u)}" style="width:100%"></audio>`;
   const used = mediaInUse(id);
-  const c = await sheet({ title: m.name, html: `${prev}<p class="muted small">${esc(m.kind)} · ${fmtSize(m.size)}${m.w ? ` · ${m.w}×${m.h}` : ''}${used ? ' · in use' : ''}</p>`,
+  const visual = m.kind !== 'audio';
+  const fitUI = visual ? `<h3 style="margin-top:14px">On screen</h3>
+    <div class="chips" style="margin-top:6px"><button class="chip" data-fit="fit" aria-pressed="${m.fit !== 'fill'}">Fit · blurred edges</button><button class="chip" data-fit="fill" aria-pressed="${m.fit === 'fill'}">Fill · crop</button></div>
+    <div class="phone stg" id="fitprev">${stageInner(id)}</div>
+    <p class="muted small" id="fithint" style="text-align:center">${m.fit === 'fill' ? 'Tap the preview to choose which part stays in view.' : 'Shows the whole picture; the gaps are filled with a blur of it.'}</p>` : '';
+  const c = await sheet({ title: m.name, html: `${prev}<p class="muted small">${esc(m.kind)} · ${fmtSize(m.size)}${m.w ? ` · ${m.w}×${m.h}` : ''}${used ? ' · in use' : ''}</p>${fitUI}`,
+    mount: scrim => {
+      if (!visual) return;
+      const pv = scrim.querySelector('#fitprev'), hint = scrim.querySelector('#fithint');
+      const redraw = () => {
+        pv.innerHTML = stageInner(id);
+        scrim.querySelectorAll('[data-fit]').forEach(b => b.setAttribute('aria-pressed', String((m.fit === 'fill') === (b.dataset.fit === 'fill'))));
+        hint.textContent = m.fit === 'fill' ? 'Tap the preview to choose which part stays in view.' : 'Shows the whole picture; the gaps are filled with a blur of it.';
+        if (m.fit === 'fill') { const dot = document.createElement('i'); dot.className = 'focus'; dot.style.left = num(m.fx, 50) + '%'; dot.style.top = num(m.fy, 50) + '%'; pv.appendChild(dot); }
+      };
+      const save = () => DB.put('media', stripRec(m)).catch(() => toast('Could not save'));
+      scrim.addEventListener('click', e => {
+        const f = e.target.closest('[data-fit]');
+        if (f) { m.fit = f.dataset.fit; save(); redraw(); return; }
+        if (m.fit === 'fill' && e.target.closest('#fitprev')) {
+          const r = pv.getBoundingClientRect();
+          m.fx = Math.round(clamp((e.clientX - r.left) / r.width, 0, 1) * 100);
+          m.fy = Math.round(clamp((e.clientY - r.top) / r.height, 0, 1) * 100);
+          save(); redraw();
+        }
+      });
+      redraw();
+    },
     buttons: [{ label: 'Rename', value: 'ren' }, { label: 'Move to folder', value: 'move' }, { label: 'Delete', cls: 'danger', value: 'del' }, { label: 'Close', value: null }] });
   if (c === 'move') {
     const f = await chooseFolder('Move to…'); if (f === null) return;
@@ -1339,12 +1360,26 @@ function hud(st = S) {
   </div>`;
 }
 // An image or looping (muted) video for a screen; empty string if none is set.
-function screenMedia(id, cls = 'pmedia') {
-  id = stablePick(id, 'visual');
+// How a picture sits in its frame. "Fit" shows the whole image with soft edges over a blurred,
+// darkened copy of itself; "Fill" crops to cover the frame, keeping the chosen focal point in view.
+// Videos use their still thumbnail for the blur, which is far cheaper than playing them twice.
+function stageInner(id, forceFill) {
   const m = id && MEDIA.get(id);
   if (!m || m.kind === 'audio') return '';
-  const u = esc(murl(id));
-  return `<div class="${cls}">${m.kind === 'video' ? `<video src="${u}" autoplay loop muted playsinline></video>` : `<img src="${u}" alt="">`}</div>`;
+  const u = esc(murl(id)), fill = forceFill || m.fit === 'fill';
+  const tag = (cls, style) => m.kind === 'video'
+    ? `<video class="${cls}" src="${u}" style="${style}" autoplay loop muted playsinline></video>`
+    : `<img class="${cls}" src="${u}" style="${style}" alt="">`;
+  if (fill) return tag('cover', `object-position:${clamp(num(m.fx, 50), 0, 100)}% ${clamp(num(m.fy, 50), 0, 100)}%`);
+  const bg = turl(id) ? `<img class="bg" src="${esc(turl(id))}" alt="">` : '';
+  const r = m.w && m.h ? m.w / m.h : 0;
+  const size = r ? `aspect-ratio:${r};width:min(100cqw,calc(100cqh * ${r}))` : 'max-width:100%;max-height:100%';
+  return `${bg}<div class="fgw">${tag('fg', size)}</div>`;
+}
+function screenMedia(id, cls = 'pmedia', forceFill = false) {
+  id = stablePick(id, 'visual');
+  const inner = stageInner(id, forceFill);
+  return inner ? `<div class="${cls} stg">${inner}</div>` : '';
 }
 function renderPlay(view) {
   if (!S) return;
@@ -1397,7 +1432,7 @@ async function sleep(auto) {
 function dayIntro(then, sub) {
   const d = document.createElement('div');
   d.className = 'dayin';
-  d.innerHTML = `${screenMedia(G.screens.newDay, 'dmedia')}${sub ? `<p>${esc(sub)}</p>` : ''}<h1>Day ${esc(S.day)}</h1><p>${esc(fmtHour(S.hour))} · ${esc(G.home.name)}</p><p class="small" style="margin-top:28px">Tap to continue</p>`;
+  d.innerHTML = `${screenMedia(G.screens.newDay, 'dmedia', true)}${sub ? `<p>${esc(sub)}</p>` : ''}<h1>Day ${esc(S.day)}</h1><p>${esc(fmtHour(S.hour))} · ${esc(G.home.name)}</p><p class="small" style="margin-top:28px">Tap to continue</p>`;
   d.addEventListener('click', () => { d.querySelectorAll('video').forEach(v => v.pause()); d.remove(); then(); }, { once: true });
   document.body.appendChild(d);
 }
@@ -1662,7 +1697,7 @@ async function testBattle(id) {
 function defeatScreen() {
   const d = document.createElement('div');
   d.className = 'dayin defeat';
-  d.innerHTML = `${screenMedia(G.battle.defeatMedia, 'dmedia')}<h1>${esc(G.battle.defeatTitle || 'Defeat')}</h1><p>Day ${esc(S.day)}</p>
+  d.innerHTML = `${screenMedia(G.battle.defeatMedia, 'dmedia', true)}<h1>${esc(G.battle.defeatTitle || 'Defeat')}</h1><p>Day ${esc(S.day)}</p>
     <div class="dbtns"><button class="btn gold" data-d="day">Restart day ${esc(S.day)}</button><button class="btn" data-d="one">Restart from Day 1</button><button class="btn" data-d="quit">Quit to games</button></div>`;
   d.addEventListener('click', async ev => {
     const b = ev.target.closest('[data-d]'); if (!b) return;
