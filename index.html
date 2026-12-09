@@ -252,6 +252,35 @@ details.item>summary h3{font-size:16px}
 .flist .mbtn{margin-top:8px}
 </style>
 
+<style>
+/* Battle: full-size media with a compact, hideable UI */
+.bscreen{position:fixed;inset:0;z-index:10;background:#000;color:#fff}
+.bscreen .fstage{position:absolute;inset:0;background:#000}
+.bscreen .fmedia{position:absolute;inset:0;aspect-ratio:auto;max-height:none;width:100%;height:100%}
+.bscreen .fmedia img,.bscreen .fmedia video{width:100%;height:100%;object-fit:contain}
+.btop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top)) 12px 0;z-index:2;pointer-events:none}
+.btop>*{pointer-events:auto}
+.bclock{background:#0009;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}
+.bhide,.bshow{background:#0009;color:#fff;border:1px solid #fff3;border-radius:999px;padding:8px 14px;font-size:14px;min-height:40px}
+.bshow{position:absolute;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:3;display:none}
+.bpanel{position:absolute;left:0;right:0;bottom:0;max-width:720px;margin:0 auto;padding:36px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,#000d 30%);z-index:2;transition:transform .25s,opacity .25s}
+.hideui .bpanel{transform:translateY(105%);opacity:0;pointer-events:none}
+.hideui .btop .bclock,.hideui .bhide{display:none}
+.hideui .bshow{display:block}
+.bstats{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:6px}
+.mini{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px;font-size:12px}
+.mini span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:5.5em}
+.mini .bar{height:7px;border-radius:9px;background:#fff2;overflow:hidden}
+.mini .bar i{display:block;height:100%;border-radius:9px;transition:width .35s}
+.mini b{font-variant-numeric:tabular-nums;font-weight:600}
+.bfoe{background:rgba(24,18,40,.85);border:1px solid var(--line);border-radius:12px;padding:6px 10px 8px;margin-bottom:6px}
+.bfoe .row{gap:8px}.bfoe b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bfoe .bar.hp{height:7px;margin:4px 0 0}
+.bscreen .bmsg{margin:0;padding:10px 12px;min-height:56px;font-size:16px;background:rgba(24,18,40,.93)}
+.bscreen .acts{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:6px 0 0}
+.bscreen .acts .btn{min-height:46px;font-size:14px;padding:0 4px}
+</style>
+
 <script src="app.js"></script>
 </body>
 </html>

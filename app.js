@@ -181,6 +181,8 @@ function tpl(name) {
     case 'enemy': return normEnemy({ id: uid(), name: `Enemy ${G.enemies.length + 1}` });
     case 'phase': return phaseTpl('New phase');
     case 'attack': return attackTpl('New attack');
+    case 'xhitS2': return { id: uid(), on: 's2', which: 'any', value: Math.round(G.stats.s2.max * 0.7), chance: 30, text: '', media: '', sound: '', effects: [], cutscene: '' };
+    case 'xhitF': return { id: uid(), on: 'factor', which: 'any', value: 5, chance: 30, text: '', media: '', sound: '', effects: [], cutscene: '' };
     case 'transition': return { id: uid(), to: '', conds: grp() };
     case 'trigger': return { id: uid(), name: 'New line', text: '', conds: grp(), once: true, effects: [], cutscene: '' };
     case 'encounter': return { id: uid(), enemy: G.enemies[0]?.id || '', weight: 1, conds: grp() };
@@ -193,7 +195,7 @@ function tpl(name) {
 // State + autosave
 // =====================================================================
 function attackTpl(name, type = '1') {
-  return { id: uid(), name, type, power: 10, factors: G && G.factors[0] ? [G.factors[0].id] : [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '' };
+  return { id: uid(), name, type, power: 10, factors: G && G.factors[0] ? [G.factors[0].id] : [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], cutscene: '', extraHits: [] };
 }
 function phaseTpl(name) {
   return { id: uid(), name, media: '', introCutscene: '', attacks: [attackTpl('Strike', '1'), attackTpl('Taunt', '2')], transitions: [],
@@ -208,7 +210,7 @@ function normEnemy(e) {
   if (!e.phases || !e.phases.length) e.phases = [phaseTpl('Phase 1')];
   e.phases.forEach(p => {
     p.attacks = p.attacks || []; p.transitions = p.transitions || [];
-    p.attacks.forEach(a => { if (!Array.isArray(a.factors)) { a.factors = a.factor ? [a.factor] : []; delete a.factor; } });
+    p.attacks.forEach(a => { if (!Array.isArray(a.factors)) { a.factors = a.factor ? [a.factor] : []; delete a.factor; } a.extraHits = a.extraHits || []; });
     p.s1Zero = Object.assign({ action: 'loss', to: '' }, p.s1Zero);
     p.s2Max = Object.assign({ action: 'loss', to: '', resetTo: 0, effects: [] }, p.s2Max);
   });
@@ -477,7 +479,7 @@ function fillText(t, st) {
 // =====================================================================
 // CUTSCENE PLAYER
 // =====================================================================
-let BATTLE = null;
+let BATTLE = null, battleUiHidden = false;
 const findCs = id => G.cutscenes.find(c => c.id === id);
 function playCutscene(id, st, opts = {}) {
   return new Promise(resolve => {
@@ -1009,9 +1011,28 @@ function attackUI(a, p, arr, i) {
       G.factors.map(f => `<button class="chip" data-act="toggleTag" data-path="${esc(p)}.factors" data-id="${esc(f.id)}" aria-pressed="${a.factors.includes(f.id)}">${esc(f.name)}</button>`).join('') || '<span class="muted small">No ' + esc(G.terms.factors.toLowerCase()) + ' yet.</span>'}</div></div>` : ''}
     ${F('Battle text', p + '.text', { area: 1, rows: 2, ph: '{enemy} uses ' + (a.name || 'an attack') + '!' })}
     <div class="grid2">${mediaBtn('Image / video during attack', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
+    ${t2 ? SUB('Extra hit', `<p class="muted small">After this attack hits, the first rule below whose condition is met rolls its chance. If it succeeds, the attack hits a second time for the same amount.</p>
+      ${a.extraHits.map((x, k) => extraHitUI(a, x, `${p}.extraHits.${k}`, `${p}.extraHits`, k)).join('')}
+      <div class="grid2"><button class="btn small" data-act="addTo" data-path="${p}.extraHits" data-tpl="xhitS2">+ When ${esc(s2)} is high</button>
+      <button class="btn small" data-act="addTo" data-path="${p}.extraHits" data-tpl="xhitF">+ When a ${esc(G.terms.factor.toLowerCase())} is high</button></div>`) : ''}
     ${condsUI(p + '.conds', 'Only used if')}
     ${effectsUI(p + '.effects', 'Extra effects when it hits')}
     ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
+}
+function extraHitUI(a, x, p, arr, k) {
+  const s2 = G.stats.s2.name, fac = G.terms.factor.toLowerCase();
+  const tagged = a.factors.map(id => G.factors.find(f => f.id === id)).filter(Boolean);
+  const cond = x.on === 's2'
+    ? F(`When ${s2} is at least`, p + '.value', { num: 1 })
+    : `<div class="grid2">${SEL('Which ' + fac, p + '.which', [['any', 'Any tagged ' + fac], ['avg', 'Average of tags'], ...tagged.map(f => [f.id, f.name])])}${F('Is at least', p + '.value', { num: 1 })}</div>
+       ${tagged.length ? '' : `<p class="warn">Tag this attack with a ${esc(fac)} first.</p>`}`;
+  return `<div class="opt"><div class="ctop"><b>${x.on === 's2' ? 'When ' + esc(s2) + ' is high' : 'When a tagged ' + esc(fac) + ' is high'}</b>${xBtn(arr, k)}</div>
+    ${cond}
+    ${F('Chance of hitting twice (%)', p + '.chance', { num: 1 })}
+    ${F('Text for the second hit', p + '.text', { area: 1, rows: 2, ph: '{enemy} strikes again!' })}
+    <div class="grid2">${mediaBtn('Image / video', p + '.media', 'screen')}${mediaBtn('Sound', p + '.sound', 'audio')}</div>
+    ${effectsUI(p + '.effects', 'Extra effects on the second hit')}
+    ${SEL('Cutscene after the second hit', p + '.cutscene', csOpts())}</div>`;
 }
 function phaseUI(e, ep, ph, k) {
   const p = `${ep}.phases.${k}`, s1 = G.stats.s1.name, s2 = G.stats.s2.name;
@@ -1432,22 +1453,29 @@ function runBattle(enemyId, st, opts = {}) {
   const max1 = G.stats.s1.max, max2 = G.stats.s2.max;
   const phase = () => e.phases[B.pi] || e.phases[0];
 
-  app.innerHTML = `<div class="hudwrap"></div>
-    <div class="foe" data-act="bnext"><div class="fstage"></div>
-      <div class="finfo"><div class="row sb"><b>${esc(e.name)}</b><span class="muted small" id="bphase"></span></div>
-      <div class="bar hp"><i id="bhp"></i></div><div class="muted small" id="bhpt"></div></div></div>
-    <div class="bmsg" data-act="bnext" id="bmsg"></div>
-    <div class="acts" id="acts">
-      <button class="btn gold" data-act="bact" data-v="attack">Attack</button>
-      <button class="btn" data-act="bact" data-v="defend">Defend</button>
-      <button class="btn" data-act="bact" data-v="backpack">${esc(G.labels.backpack)}</button>
-      <button class="btn" data-act="bact" data-v="flee">Flee</button></div>`;
+  app.innerHTML = `<div class="bscreen${battleUiHidden ? ' hideui' : ''}" id="bscreen">
+    <div class="fstage" data-act="bstage"></div>
+    <div class="btop"><span class="bclock" id="bclock"></span><button class="bhide" data-act="btoggle">Hide UI</button></div>
+    <button class="bshow" data-act="btoggle">Show UI</button>
+    <div class="bpanel">
+      <div class="bstats" id="bstats"></div>
+      <div class="bfoe"><div class="row sb"><b>${esc(e.name)}</b><span class="muted small" id="bphase"></span><span class="small" id="bhpt"></span></div>
+        <div class="bar hp"><i id="bhp"></i></div></div>
+      <div class="bmsg" data-act="bnext" id="bmsg"></div>
+      <div class="acts" id="acts">
+        <button class="btn gold" data-act="bact" data-v="attack">Attack</button>
+        <button class="btn" data-act="bact" data-v="defend">Defend</button>
+        <button class="btn" data-act="bact" data-v="backpack">${esc(G.labels.backpack)}</button>
+        <button class="btn" data-act="bact" data-v="flee">Flee</button></div>
+    </div></div>`;
   const stage = app.querySelector('.fstage'), msgEl = app.querySelector('#bmsg'), acts = app.querySelector('#acts');
   function refresh() {
-    app.querySelector('.hudwrap').innerHTML = hud(st);
+    app.querySelector('#bclock').textContent = `Day ${st.day} · ${fmtHour(st.hour)} · ${st.gold} gold`;
+    const bar = (n, v, mx, col) => `<div class="mini"><span>${esc(n)}</span><div class="bar"><i style="width:${clamp(v / mx, 0, 1) * 100}%;background:${col}"></i></div><b>${esc(v)}/${esc(mx)}</b></div>`;
+    app.querySelector('#bstats').innerHTML = bar(G.stats.s1.name, st.s1, max1, 'var(--s1)') + bar(G.stats.s2.name, st.s2, max2, 'var(--s2)');
     const pct = clamp(B.hp / Math.max(1, num(e.hp, 1)), 0, 1) * 100;
     app.querySelector('#bhp').style.width = pct + '%';
-    app.querySelector('#bhpt').textContent = `${Math.max(0, B.hp)} / ${num(e.hp, 1)} HP`;
+    app.querySelector('#bhpt').textContent = `${Math.max(0, B.hp)}/${num(e.hp, 1)} HP`;
     app.querySelector('#bphase').textContent = e.phases.length > 1 ? phase().name : '';
     const m = B.flash || B.phaseMedia || B.baseMedia;
     if (m !== B.shown) { B.shown = m; stage.querySelectorAll('video').forEach(v => v.pause()); stage.innerHTML = screenMedia(m, 'fmedia') || `<div class="fmedia none">⚔</div>`; }
@@ -1530,26 +1558,60 @@ function runBattle(enemyId, st, opts = {}) {
     if (B.hp <= 0) return win();
     return checkStats();
   }
+  const tagsOf = a => (a.factors || []).filter(id => G.factors.some(f => f.id === id));
+  function hitAmount(a) {
+    const t2 = String(a.type) === '2';
+    let amt = num(a.power);
+    if (t2) {
+      const tags = tagsOf(a);
+      const avg = tags.length ? tags.reduce((t, id) => t + num(st.factors[id]), 0) / tags.length : 0;
+      amt = amt * (1 + avg * num(G.battle.factorScale) / 100);
+    }
+    if (B.defending) amt = amt / 2;
+    return Math.max(0, Math.round(amt));
+  }
+  function applyHit(a, amt) {
+    if (String(a.type) === '2') st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
+  }
+  function extraHitRule(a) {
+    for (const x of a.extraHits || []) {
+      let ok;
+      if (x.on === 's2') ok = num(st.s2) >= num(x.value);
+      else {
+        const tags = tagsOf(a), vals = tags.map(id => num(st.factors[id]));
+        if (!vals.length) ok = false;
+        else if (x.which === 'avg') ok = vals.reduce((t, v) => t + v, 0) / vals.length >= num(x.value);
+        else if (x.which === 'any') ok = vals.some(v => v >= num(x.value));
+        else ok = tags.includes(x.which) && num(st.factors[x.which]) >= num(x.value);
+      }
+      if (ok) return Math.random() * 100 < num(x.chance) ? x : null;
+    }
+    return null;
+  }
   async function enemyTurn() {
     const list = phase().attacks.filter(a => condsTrue(a.conds, st));
     const a = weighted(list, x => x.weight);
     if (!a) { await say(`${e.name} watches you carefully.`); return null; }
     B.last = a.name;
     const t2 = String(a.type) === '2';
-    let amt = num(a.power);
-    if (t2) {
-      const tags = (a.factors || []).filter(id => G.factors.some(f => f.id === id));
-      const avg = tags.length ? tags.reduce((t, id) => t + num(st.factors[id]), 0) / tags.length : 0;
-      amt = amt * (1 + avg * num(G.battle.factorScale) / 100);
-    }
-    if (B.defending) amt = amt / 2;
-    amt = Math.max(0, Math.round(amt));
-    if (t2) st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
-    B.flash = pickFrom(a.media) || ''; refresh(); sound(pickFrom(a.sound, 'audio'));
     const statName = t2 ? G.stats.s2.name : G.stats.s1.name;
+    let amt = hitAmount(a);
+    applyHit(a, amt);
+    B.flash = pickFrom(a.media) || ''; refresh(); sound(pickFrom(a.sound, 'audio'));
     await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
     await effects(a.effects);
     await play(a.cutscene);
+    if (t2) {
+      const x = extraHitRule(a);
+      if (x) {
+        amt = hitAmount(a);
+        applyHit(a, amt);
+        B.flash = pickFrom(x.media) || B.flash; refresh(); sound(pickFrom(x.sound, 'audio'));
+        await say(`${fillText(x.text || '{enemy} strikes again!', st)}  (+${amt} ${statName}${B.defending ? ', halved' : ''})`);
+        await effects(x.effects);
+        await play(x.cutscene);
+      }
+    }
     B.flash = ''; refresh();
     return null;
   }
@@ -1767,6 +1829,8 @@ app.addEventListener('click', async e => {
     case 'testBattle': return testBattle(id);
     case 'toggleTag': { const arr = getPath(G, path); const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); else arr.push(id); scheduleSave(); return rerender(); }
     case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
+    case 'btoggle': { battleUiHidden = !battleUiHidden; const sc = document.getElementById('bscreen'); if (sc) sc.classList.toggle('hideui', battleUiHidden); return; }
+    case 'bstage': if (battleUiHidden) return; // fall through to advance the message
     case 'bnext': if (BATTLE && BATTLE.onNext) { const f = BATTLE.onNext; BATTLE.onNext = null; f(); } return;
     case 'reduce': return guarded(reduceFactors);
     // play
