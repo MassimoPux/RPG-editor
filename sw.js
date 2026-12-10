@@ -1,5 +1,5 @@
 // Offline cache: the app works with no internet after the first visit.
-const CACHE = 'rpg-editor-v17';
+const CACHE = 'rpg-editor-v18';
 const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

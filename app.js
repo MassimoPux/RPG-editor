@@ -103,7 +103,7 @@ function defaultGame(name) {
     player: { startGold: 0 },
     screens: { explore: '', backpack: '', handbook: '', newDay: '' },
     terms: { factor: 'Factor', factors: 'Factors', trophy: 'Boss trophy', trophies: 'Boss trophies' },
-    battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '', hitSounds: [] },
+    battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '', hitSounds: [], hitSoundsLater: [], hitDelay: 0.4 },
     enemies: [],
     openingCutscene: '',
     folders: [],
@@ -213,7 +213,7 @@ function phaseTpl(name) {
 }
 function normEnemy(e) {
   const d = { name: 'Enemy', description: '', active: '', hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
-    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [], hurtSounds: [],
+    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [], hurtSounds: [], hurtSoundsLater: [], hurtDelay: 0.4,
     loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
   for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
   e.loss = Object.assign({}, d.loss, e.loss);
@@ -1176,7 +1176,10 @@ function csDetail() {
 function tabBattle() {
   return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
       F('Base attack damage', 'battle.playerAttack', { num: 1 }) +
-      soundListUI('Default sounds when you damage an enemy', 'battle.hitSounds', 'Used for enemies that have no hit sounds of their own.')) +
+      SUB('Default hit sounds', `<p class="muted small">Used for enemies that don't have their own (each group falls back separately).</p>
+        ${soundListUI('Right on the hit', 'battle.hitSounds', '')}
+        ${soundListUI('Shortly after', 'battle.hitSoundsLater', '')}
+        ${F('“Shortly after” delay (seconds)', 'battle.hitDelay', { num: 1 })}`)) +
     SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `A type 2 attack's amount = power × (1 + average of its tagged ${G.terms.factors.toLowerCase()} × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
       F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
     SECT('b-trophy', G.terms.trophies, 'Earned by beating a boss. Use the condition “' + G.terms.trophies + ' owned” to gate progress.',
@@ -1280,7 +1283,10 @@ function enemyDetail() {
       ${F('Active times (shown in the handbook)', ep + '.active', { ph: 'e.g. Night, 8pm–6am' })}
       <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
       <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
-      ${soundListUI('Sounds when you damage it', ep + '.hurtSounds', 'None set: the default hit sounds from the Battle tab play.')}
+      ${SUB('Sounds when you damage it', `<p class="muted small">Empty groups use the default hit sounds from the Battle tab.</p>
+        ${soundListUI('Right on the hit', ep + '.hurtSounds', '')}
+        ${soundListUI('Shortly after', ep + '.hurtSoundsLater', '')}
+        ${(e.hurtSoundsLater || []).some(o => o && o.sound) ? F('“Shortly after” delay (seconds)', ep + '.hurtDelay', { num: 1 }) : ''}`)}
       ${SEL('Cutscene when the battle starts', ep + '.introCutscene', csOpts())}`)}
     ${SECT('en-phases', 'Phases', 'The battle starts in phase 1. Each phase has its own attacks, image, and rules for when your stats run out.',
       e.phases.map((ph, k) => phaseUI(e, ep, ph, k)).join('') + `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.phases" data-tpl="phase">+ Phase</button>`)}
@@ -1891,8 +1897,15 @@ function runBattle(enemyId, st, opts = {}) {
         if (act === 'attack') {
           const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
           B.hp = Math.max(0, B.hp - dmg); B.flash = pickFrom(e.hurtMedia) || ''; refresh();
-          const own = (e.hurtSounds || []).filter(o => o && o.sound);
-          if (dmg > 0) (own.length ? own : (G.battle.hitSounds || []).filter(o => o && o.sound)).forEach(o => sound(o.sound, o.chance));
+          if (dmg > 0) {
+            const real = l => (l || []).filter(o => o && o.sound);
+            const now = real(e.hurtSounds).length ? real(e.hurtSounds) : real(G.battle.hitSounds);
+            now.forEach(o => sound(o.sound, o.chance));
+            const ownLater = real(e.hurtSoundsLater);
+            const later = ownLater.length ? ownLater : real(G.battle.hitSoundsLater);
+            const delay = Math.max(0, num(ownLater.length ? e.hurtDelay : G.battle.hitDelay, 0.4)) * 1000;
+            if (later.length) setTimeout(() => later.forEach(o => sound(o.sound, o.chance)), delay);
+          }
           await say(`You attack ${e.name} for ${dmg} damage.`);
           B.flash = ''; refresh();
         } else if (act === 'defend') {
