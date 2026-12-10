@@ -1073,6 +1073,7 @@ function tabMedia() {
         <label class="btn gold">+ Photos &amp; videos<input type="file" hidden accept="image/*,video/*" multiple data-mimport></label>
         <label class="btn">+ Sounds<input type="file" hidden multiple data-mimport="audio"></label>
         <button class="btn" data-act="newFolder">+ Folder</button>
+        <button class="btn" data-act="addSamples">+ Sample sounds</button>
         <button class="btn" data-act="${mSel ? 'mselCancel' : 'mselStart'}">${mSel ? 'Cancel select' : 'Select files'}</button>
       </div>
       ${mediaFolder ? `<div class="row" style="margin-top:8px"><button class="btn small" data-act="renFolder">Rename folder</button><button class="btn small" data-act="moveFolder">Move folder</button><button class="btn small danger" data-act="delFolder">Delete folder</button></div>` : ''}
@@ -1091,6 +1092,37 @@ async function chooseFolder(title, exclude = new Set()) {
     rows.map(([id, n, d]) => `<button class="mbtn" style="margin-left:${d * 14}px;width:calc(100% - ${d * 14}px)" data-val="f:${esc(id)}"><span class="th ph">📁</span><span>${esc(n)}</span></button>`).join('')}</div>`,
     buttons: [{ label: 'Cancel', value: null }] });
   return v === null || v === undefined ? null : v.slice(2);
+}
+// Built-in pack of original RPG sounds shipped with the app (samples/index.json), added into
+// "Sample sounds" › Combat / Jingles / UI / World / Ambience. Sounds already added are skipped.
+async function addSamples() {
+  let man;
+  try { man = await (await fetch('samples/index.json', { cache: 'no-cache' })).json(); }
+  catch (e) { return toast("Couldn't load the sample pack. Connect to the internet and try again.", 4000); }
+  const ensure = (name, parent) => {
+    let f = G.folders.find(x => x.name === name && (x.parent || '') === parent);
+    if (!f) { f = { id: uid(), name, parent }; G.folders.push(f); }
+    return f.id;
+  };
+  const root = ensure('Sample sounds', '');
+  let added = 0, skipped = 0, failed = 0, k = 0;
+  for (const m of man) {
+    k++;
+    const fid = m.folder.split('/').reduce((parent, name) => ensure(name, parent), root);
+    if (mediaInFolder(fid, 'audio', false).some(x => x.name === m.name)) { skipped++; continue; }
+    toast(`Adding sample sounds… ${k} of ${man.length}`, 60000);
+    try {
+      const blob = await (await fetch('samples/' + m.file)).blob();
+      const ext = m.file.split('.').pop();
+      const rec = await processFile(new File([blob], 'sample.' + ext, { type: ext === 'wav' ? 'audio/wav' : 'audio/mpeg' }), 'audio');
+      rec.folder = fid; rec.name = m.name;
+      await DB.put('media', rec); MEDIA.set(rec.id, rec); added++;
+    } catch (e) { failed++; }
+  }
+  scheduleSave();
+  mediaFolder = root; mSel = null;
+  toast(added ? `Added ${added} sample sound${added === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}` : skipped ? 'You already have all the sample sounds' : 'No sample sounds could be added', 3500);
+  warmSounds(); rerender();
 }
 async function moveMedia(ids, folder) {
   for (const id of ids) { const m = MEDIA.get(id); if (!m) continue; m.folder = folder; await DB.put('media', stripRec(m)); }
@@ -2054,6 +2086,7 @@ app.addEventListener('click', async e => {
     case 'dupAt': { const arr = getPath(G, path); arr.splice(i + 1, 0, reId(clone(arr[i]))); scheduleSave(); return rerender(); }
     case 'pickMedia': return pickMedia(path, b.dataset.kind);
     case 'mediaInfo': return mediaInfo(id);
+    case 'addSamples': return guarded(addSamples);
     case 'mfolder': mediaFolder = id || ''; mSel = null; window.scrollTo(0, 0); return rerender();
     case 'newFolder': { const n = await askText('New folder', ''); if (!n) return; G.folders.push({ id: uid(), name: n, parent: mediaFolder }); scheduleSave(); return rerender(); }
     case 'renFolder': { const f = folderById(mediaFolder); const n = await askText('Rename folder', f.name); if (!n) return; f.name = n; scheduleSave(); return rerender(); }

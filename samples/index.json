@@ -1,0 +1,252 @@
+[
+ {
+  "folder": "Combat/Hits",
+  "file": "Combat/attack-hit.mp3",
+  "name": "Attack hit"
+ },
+ {
+  "folder": "Combat/Hits",
+  "file": "Combat/attack-hit-2.mp3",
+  "name": "Attack hit 2"
+ },
+ {
+  "folder": "Combat/Hits",
+  "file": "Combat/attack-hit-3.mp3",
+  "name": "Attack hit 3"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/sword-slash.mp3",
+  "name": "Sword slash"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/heavy-hit.mp3",
+  "name": "Heavy hit"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/critical-hit.mp3",
+  "name": "Critical hit"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/miss-whoosh.mp3",
+  "name": "Miss (whoosh)"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/block-shield.mp3",
+  "name": "Block / shield"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/magic-cast.mp3",
+  "name": "Magic cast"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/heal.mp3",
+  "name": "Heal"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/poison-debuff.mp3",
+  "name": "Poison / debuff"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/enemy-roar.mp3",
+  "name": "Enemy roar"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/flee-run.mp3",
+  "name": "Flee (running away)"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/phase-change.mp3",
+  "name": "Phase change"
+ },
+ {
+  "folder": "Combat",
+  "file": "Combat/boss-appear.mp3",
+  "name": "Boss appears"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/victory-fanfare.mp3",
+  "name": "Victory fanfare"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/victory-chime.mp3",
+  "name": "Victory chime"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/defeat-chime.mp3",
+  "name": "Defeat chime"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/level-up.mp3",
+  "name": "Level up"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/item-get.mp3",
+  "name": "Item get"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/success.mp3",
+  "name": "Success"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/failed-action.mp3",
+  "name": "Failed action"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/danger-alert.mp3",
+  "name": "Danger alert"
+ },
+ {
+  "folder": "Jingles",
+  "file": "Jingles/quest-start.mp3",
+  "name": "Quest start"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/menu-select.mp3",
+  "name": "Menu select"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/menu-confirm.mp3",
+  "name": "Menu confirm"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/menu-cancel.mp3",
+  "name": "Menu cancel"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/coin.mp3",
+  "name": "Coin"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/purchase.mp3",
+  "name": "Purchase"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/text-blip.mp3",
+  "name": "Text blip"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/page-turn.mp3",
+  "name": "Page turn"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/notification.mp3",
+  "name": "Notification"
+ },
+ {
+  "folder": "UI",
+  "file": "UI/error-buzz.mp3",
+  "name": "Error buzz"
+ },
+ {
+  "folder": "World/Footsteps",
+  "file": "World/footstep-1.mp3",
+  "name": "Footstep 1"
+ },
+ {
+  "folder": "World/Footsteps",
+  "file": "World/footstep-2.mp3",
+  "name": "Footstep 2"
+ },
+ {
+  "folder": "World/Footsteps",
+  "file": "World/footstep-3.mp3",
+  "name": "Footstep 3"
+ },
+ {
+  "folder": "World/Footsteps",
+  "file": "World/footstep-4.mp3",
+  "name": "Footstep 4"
+ },
+ {
+  "folder": "World",
+  "file": "World/footsteps-walk.mp3",
+  "name": "Footsteps (walking)"
+ },
+ {
+  "folder": "World",
+  "file": "World/footsteps-run.mp3",
+  "name": "Footsteps (running)"
+ },
+ {
+  "folder": "World",
+  "file": "World/door-knock.mp3",
+  "name": "Door knock"
+ },
+ {
+  "folder": "World",
+  "file": "World/door-open.mp3",
+  "name": "Door open (creak)"
+ },
+ {
+  "folder": "World",
+  "file": "World/rest-lullaby.mp3",
+  "name": "Rest / lullaby"
+ },
+ {
+  "folder": "World",
+  "file": "World/go-to-sleep.mp3",
+  "name": "Go to sleep"
+ },
+ {
+  "folder": "World",
+  "file": "World/new-day.mp3",
+  "name": "New day (morning)"
+ },
+ {
+  "folder": "World",
+  "file": "World/heartbeat.mp3",
+  "name": "Heartbeat"
+ },
+ {
+  "folder": "World",
+  "file": "World/thunder.mp3",
+  "name": "Thunder"
+ },
+ {
+  "folder": "Ambience",
+  "file": "Ambience/wind-loop.wav",
+  "name": "Wind (loop)"
+ },
+ {
+  "folder": "Ambience",
+  "file": "Ambience/campfire-loop.wav",
+  "name": "Campfire (loop)"
+ },
+ {
+  "folder": "Ambience",
+  "file": "Ambience/rain-loop.wav",
+  "name": "Rain (loop)"
+ },
+ {
+  "folder": "Ambience",
+  "file": "Ambience/cave-drips-loop.wav",
+  "name": "Cave drips (loop)"
+ }
+]
