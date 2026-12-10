@@ -542,6 +542,48 @@ async function playSound(v, chance) {
   try { new Audio(murl(id)).play().catch(() => {}); } catch (e) {} // fallback
 }
 
+// ---- Video sound ----
+// Videos start muted (so they can autoplay) and are then unmuted if the file's sound is on. If iPhone
+// refuses to unmute (it only allows that right on a tap), the soundtrack is decoded and played through the
+// unlocked sound engine instead, looping in step with the video. Sound stops when a video leaves the screen.
+const vidBufs = new Map();
+function videoTrack(id) {
+  if (!vidBufs.has(id)) {
+    const m = MEDIA.get(id), c = audioCtx();
+    if (!m || !c) return Promise.reject(new Error('no audio'));
+    const p = m.blob.arrayBuffer().then(ab => new Promise((res, rej) => { const r = c.decodeAudioData(ab, res, rej); if (r && r.catch) r.catch(rej); }));
+    p.catch(() => vidBufs.delete(id));
+    vidBufs.set(id, p);
+  }
+  return vidBufs.get(id);
+}
+async function backupVideoSound(v, id) {
+  try {
+    const c = audioCtx(); if (!c) return;
+    if (c.state !== 'running') await c.resume().catch(() => {});
+    const buf = await videoTrack(id);
+    if (!v.isConnected || v._snd) return;
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(c.destination);
+    src.start(0, (v.currentTime || 0) % buf.duration);
+    v._snd = src;
+  } catch (e) {}
+}
+function startVideoSound(v) {
+  const id = v.dataset.mid, m = MEDIA.get(id);
+  if (!m || m.kind !== 'video' || m.sound === false || v._started) return;
+  v._started = true;
+  v.muted = false;
+  const p = v.play();
+  if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); backupVideoSound(v, id); });
+}
+function stopVideo(v) { try { v.pause(); } catch (e) {} if (v._snd) { try { v._snd.stop(); } catch (e) {} v._snd = null; } }
+new MutationObserver(list => {
+  for (const r of list) {
+    r.addedNodes.forEach(n => { if (n.nodeType !== 1) return; (n.matches('video[data-mid]') ? [n] : n.querySelectorAll('video[data-mid]')).forEach(startVideoSound); });
+    r.removedNodes.forEach(n => { if (n.nodeType !== 1) return; (n.tagName === 'VIDEO' ? [n] : n.querySelectorAll('video')).forEach(stopVideo); });
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 // ---- Folders + random picks ----
 const isFolderRef = v => typeof v === 'string' && v.startsWith('folder:');
 const folderById = id => G.folders.find(f => f.id === id);
@@ -675,12 +717,7 @@ function playCutscene(id, st, opts = {}) {
       mediaEl.querySelectorAll('video').forEach(v => v.pause());
       mediaEl.innerHTML = target ? stageInner(target) : '';
       const v = mediaEl.querySelector('video');
-      if (v) { v.muted = true; v.play().catch(() => {}); }
-    }
-    function videoSound(on) {
-      const v = mediaEl.querySelector('video'); if (!v) return;
-      v.muted = !on;
-      v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+      if (v) v.play().catch(() => {});
     }
     function sound(v, chance) { if (!skipping) playSound(v, chance); }
     function showText(name, text, withMore = true) {
@@ -738,7 +775,6 @@ function playCutscene(id, st, opts = {}) {
         let r = { i: i + 1 };
         if (s.type === 'line') {
           setMedia(s.media);
-          videoSound(!!s.videoSound && !skipping);
           sound(s.sound, s.soundChance);
           const name = fillText(s.speaker, st), text = fillText(s.text, st);
           await showText(name, text);
@@ -1163,7 +1199,7 @@ function stepUI(s, i, listPath, labels, n) {
     body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'Narrator (leave blank)' })}
       ${F('Text', p + '.text', { area: 1 })}
       <div class="grid2">${mediaBtn('Image / video', p + '.media', 'visual')}${soundField('Sound effect', p + '.sound', p + '.soundChance')}</div>
-      ${!m || m.kind === 'video' ? CHK('Play video with sound', p + '.videoSound') : ''}`;
+      ${m && m.kind === 'video' ? `<p class="muted small">Video sound is ${m.sound === false ? 'off' : 'on'} for this file (change it in the Media tab).</p>` : ''}`;
   } else if (s.type === 'choice') {
     body = `${F('Speaker', p + '.speaker', { list: 'speakerList', ph: 'optional' })}${F('Prompt', p + '.prompt', { area: 1, rows: 2, ph: 'Leave speaker and prompt blank to keep showing the dialogue just before this' })}
       ${s.options.map((o, k) => {
@@ -1466,22 +1502,27 @@ async function mediaInfo(id) {
     : `<audio controls src="${esc(u)}" style="width:100%"></audio>`;
   const used = mediaInUse(id);
   const visual = m.kind !== 'audio';
-  const fitUI = visual ? `<h3 style="margin-top:14px">On screen</h3>
+  const sndUI = m.kind === 'video' ? `<h3 style="margin-top:14px">Video sound</h3>
+    <div class="chips" style="margin-top:6px"><button class="chip" data-vsnd="on" aria-pressed="${m.sound !== false}">Sound on</button><button class="chip" data-vsnd="off" aria-pressed="${m.sound === false}">Muted</button></div>
+    <p class="muted small" style="margin:6px 0 0">Applies everywhere this video plays: cutscenes, screens, enemies and attacks.</p>` : '';
+  const fitUI = visual ? `${sndUI}<h3 style="margin-top:14px">On screen</h3>
     <div class="chips" style="margin-top:6px"><button class="chip" data-fit="fit" aria-pressed="${m.fit !== 'fill'}">Fit · blurred edges</button><button class="chip" data-fit="fill" aria-pressed="${m.fit === 'fill'}">Fill · crop</button></div>
-    <div class="phone stg" id="fitprev">${stageInner(id)}</div>
+    <div class="phone stg" id="fitprev">${stageInner(id, false, true)}</div>
     <p class="muted small" id="fithint" style="text-align:center">${m.fit === 'fill' ? 'Tap the preview to choose which part stays in view.' : 'Shows the whole picture; the gaps are filled with a blur of it.'}</p>` : '';
   const c = await sheet({ title: m.name, html: `${prev}<p class="muted small">${esc(m.kind)} · ${fmtSize(m.size)}${m.w ? ` · ${m.w}×${m.h}` : ''}${used ? ' · in use' : ''}</p>${fitUI}`,
     mount: scrim => {
       if (!visual) return;
       const pv = scrim.querySelector('#fitprev'), hint = scrim.querySelector('#fithint');
       const redraw = () => {
-        pv.innerHTML = stageInner(id);
+        pv.innerHTML = stageInner(id, false, true);
         scrim.querySelectorAll('[data-fit]').forEach(b => b.setAttribute('aria-pressed', String((m.fit === 'fill') === (b.dataset.fit === 'fill'))));
         hint.textContent = m.fit === 'fill' ? 'Tap the preview to choose which part stays in view.' : 'Shows the whole picture; the gaps are filled with a blur of it.';
         if (m.fit === 'fill') { const dot = document.createElement('i'); dot.className = 'focus'; dot.style.left = num(m.fx, 50) + '%'; dot.style.top = num(m.fy, 50) + '%'; pv.appendChild(dot); }
       };
       const save = () => DB.put('media', stripRec(m)).catch(() => toast('Could not save'));
       scrim.addEventListener('click', e => {
+        const vs = e.target.closest('[data-vsnd]');
+        if (vs) { m.sound = vs.dataset.vsnd === 'on'; save(); scrim.querySelectorAll('[data-vsnd]').forEach(b => b.setAttribute('aria-pressed', String(b === vs))); return; }
         const f = e.target.closest('[data-fit]');
         if (f) { m.fit = f.dataset.fit; save(); redraw(); return; }
         if (m.fit === 'fill' && e.target.closest('#fitprev')) {
@@ -1624,12 +1665,12 @@ function hud(st = S) {
 // How a picture sits in its frame. "Fit" shows the whole image with soft edges over a blurred,
 // darkened copy of itself; "Fill" crops to cover the frame, keeping the chosen focal point in view.
 // Videos use their still thumbnail for the blur, which is far cheaper than playing them twice.
-function stageInner(id, forceFill) {
+function stageInner(id, forceFill, silent) {
   const m = id && MEDIA.get(id);
   if (!m || m.kind === 'audio') return '';
   const u = esc(murl(id)), fill = forceFill || m.fit === 'fill';
   const tag = (cls, style) => m.kind === 'video'
-    ? `<video class="${cls}" src="${u}" style="${style}" autoplay loop muted playsinline></video>`
+    ? `<video class="${cls}" src="${u}" style="${style}"${silent ? '' : ` data-mid="${esc(id)}"`} autoplay loop muted playsinline></video>`
     : `<img class="${cls}" src="${u}" style="${style}" alt="">`;
   if (fill) return tag('cover', `object-position:${clamp(num(m.fx, 50), 0, 100)}% ${clamp(num(m.fy, 50), 0, 100)}%`);
   const bg = turl(id) ? `<img class="bg" src="${esc(turl(id))}" alt="">` : '';
