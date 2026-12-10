@@ -603,6 +603,14 @@ function mediaInFolder(fid, kind, deep = true) {
   return [...MEDIA.values()].filter(m => tree.has(m.folder || '') && (!kind || kindOk(m, kind)));
 }
 // Turn a stored value into an actual media id: folder references pick a random file each time.
+// Like pickFrom, but avoids `avoid` (the file showing now) when the folder has another option.
+function pickFresh(v, avoid, kind = 'visual') {
+  if (!isFolderRef(v)) return v;
+  const list = mediaInFolder(v.slice(7), kind);
+  if (!list.length) return '';
+  const pool = list.length > 1 ? list.filter(m => m.id !== avoid) : list;
+  return pool[Math.floor(Math.random() * pool.length)].id;
+}
 function pickFrom(v, kind = 'visual') {
   if (!isFolderRef(v)) return v;
   const list = mediaInFolder(v.slice(7), kind);
@@ -1327,6 +1335,7 @@ function phaseUI(e, ep, ph, k) {
     <div class="ctop"><span class="muted small">${ph.attacks.length} attack${ph.attacks.length === 1 ? '' : 's'}</span>${e.phases.length > 1 ? xBtn(ep + '.phases', k, `Delete phase "${ph.name}"?`) : ''}</div>
     ${F('Phase name', p + '.name', { rr: 1 })}
     ${mediaBtn('Enemy image / video in this phase (blank = enemy default)', p + '.media', 'screen')}
+    ${isFolderRef(ph.media) ? `<label class="tog"><input type="checkbox" data-path="${esc(p)}.keepPick" data-rr="1" ${ph.keepPick ? '' : 'checked'} data-invert="1"> Pick a new one every turn</label>` : ''}
     ${SEL('Cutscene when this phase starts', p + '.introCutscene', csOpts())}
     ${SUB('Attacks', `<p class="muted small">Each enemy turn picks one attack at random, using the weights, from those whose conditions are met.</p>
       ${ph.attacks.map((a, i) => attackUI(a, `${p}.attacks.${i}`, `${p}.attacks`, i)).join('')}
@@ -1351,6 +1360,7 @@ function enemyDetail() {
       ${F('Active times (shown in the handbook)', ep + '.active', { ph: 'e.g. Night, 8pm–6am' })}
       <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
       <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
+      ${isFolderRef(e.media) ? `<label class="tog"><input type="checkbox" data-path="${esc(ep)}.keepPick" data-rr="1" ${e.keepPick ? '' : 'checked'} data-invert="1"> Pick a new default every turn</label>` : ''}
       ${SUB('Sounds when you damage it', `<p class="muted small">Empty groups use the default hit sounds from the Battle tab.</p>
         ${soundListUI('Right on the hit', ep + '.hurtSounds', '')}
         ${soundListUI('Shortly after', ep + '.hurtSoundsLater', '')}
@@ -1434,7 +1444,7 @@ const rerender = () => { if (G && document.getElementById('edBody')) renderEdito
 let pendingRR = false;
 function onField(el) {
   const p = el.dataset && el.dataset.path; if (!p || !G) return;
-  let v = el.type === 'checkbox' ? el.checked : el.value;
+  let v = el.type === 'checkbox' ? (el.dataset.invert ? !el.checked : el.checked) : el.value;
   if (el.dataset.num) v = num(v, 0);
   const kind = el.dataset.kind;
   if (kind && p.endsWith('.type')) {
@@ -1965,6 +1975,13 @@ function runBattle(enemyId, st, opts = {}) {
       let r = await settle(); if (r) return r;
       for (;;) {
         B.defending = false;
+        // New turn: re-pick a randomised phase / default image unless it's set to keep its pick.
+        if (B.turn > 1) {
+          const ph = phase();
+          if (isFolderRef(ph.media) && !ph.keepPick) B.phaseMedia = pickFresh(ph.media, B.shown);
+          else if (!ph.media && isFolderRef(e.media) && !e.keepPick) B.baseMedia = pickFresh(e.media, B.shown);
+          refresh();
+        }
         const act = await chooseAct();
         if (act === 'backpack') { await sheet({ title: G.labels.backpack, html: `${screenMedia(G.screens.backpack, 'smedia')}<p class="muted">Weapons, armour and consumables arrive in step 4. Opening the backpack doesn't use your turn.</p>`, buttons: [{ label: 'Close', value: 1 }] }); continue; }
         if (act === 'attack') {
