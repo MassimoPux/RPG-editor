@@ -1,5 +1,6 @@
 'use strict';
 {
+const APP_VERSION = '2026-12-10 · 22';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -853,6 +854,7 @@ async function showLauncher() {
       }).join('') : `<div class="empty">No games yet.<br>Create your first one below.</div>`}
       <button class="btn gold" data-act="newGame">+ New game</button>
       <label class="btn">Import a game file<input type="file" accept=".json,application/json" hidden data-gameimport></label>
+      <p class="muted small" style="text-align:center;margin:8px 0 0">Version ${APP_VERSION}</p>
     </div>`;
 }
 
@@ -2213,6 +2215,24 @@ app.addEventListener('click', async e => {
   }
 });
 
-try { if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+// Offline support + updates: always check for a new version when the app opens or comes back to the front,
+// and offer a reload as soon as one has downloaded.
+try {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch(() => {});
+    let shown = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || shown) return; shown = true;
+      const b = document.createElement('button');
+      b.className = 'toast'; b.style.cursor = 'pointer';
+      b.textContent = 'A new version is ready — tap to update';
+      b.onclick = async () => { if (saveTimer) await flushSave(); if (S && !S.preview) await saveRun(); location.reload(); };
+      document.body.appendChild(b);
+    });
+  }
+} catch (e) {}
 showLauncher();
 }
