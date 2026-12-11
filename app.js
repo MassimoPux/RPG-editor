@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-11 · 23';
+const APP_VERSION = '2026-12-11 · 24';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -236,8 +236,18 @@ function normItem(it) {
   for (const k of Object.keys(d)) if (it[k] === undefined) it[k] = d[k];
   return it;
 }
+// Active times: hours when an enemy is MORE likely to be met (it can still turn up at other times).
+// Windows can wrap past midnight, e.g. 20 → 6.
+function inActiveTime(e, hour) {
+  if (e.activeFrom === '' || e.activeTo === '' || e.activeFrom == null || e.activeTo == null) return false;
+  const f = num(e.activeFrom), t = num(e.activeTo), h = ((num(hour) % 24) + 24) % 24;
+  if (f === t) return false;
+  return f < t ? h >= f && h < t : h >= f || h < t;
+}
+const activeLabel = e => (String(e.active || '').trim() ? e.active
+  : e.activeFrom !== '' && e.activeTo !== '' && e.activeFrom != null && e.activeTo != null ? `${fmtHour(e.activeFrom)} – ${fmtHour(e.activeTo)}` : 'Any time');
 function normEnemy(e) {
-  const d = { name: 'Enemy', description: '', active: '', hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
+  const d = { name: 'Enemy', description: '', active: '', activeFrom: '', activeTo: '', activeBoost: 3, hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
     expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], drops: [], triggers: [], hurtSounds: [], hurtSoundsLater: [], hurtDelay: 0.4,
     loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
   for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
@@ -1490,7 +1500,9 @@ function enemyDetail() {
   return `<div class="sec"><div class="row sb"><button class="btn small" data-act="closeEnemy">‹ All enemies</button><button class="btn small gold" data-act="testBattle" data-id="${esc(e.id)}">⚔ Test battle</button></div>
       <p class="muted small" style="margin:8px 0 0">Test battles use your current run's stats (or a fresh one) and don't save anything.</p></div>
     ${SECT('en-basic', 'Basics', '', `${F('Name', ep + '.name', { rr: 1 })}${F('Description (shown in the handbook)', ep + '.description', { area: 1 })}
-      ${F('Active times (shown in the handbook)', ep + '.active', { ph: 'e.g. Night, 8pm–6am' })}
+      ${SUB('Most active', `<p class="muted small">During these hours this enemy is more likely to be the one you meet. It can still appear at other times at its normal rate. Use a 24-hour clock; a window can run past midnight (e.g. 20 to 6). Leave blank for no active time.</p>
+        <div class="grid3">${F('From (hour)', ep + '.activeFrom', { ph: 'e.g. 20' })}${F('To (hour)', ep + '.activeTo', { ph: 'e.g. 6' })}${F('× more likely', ep + '.activeBoost', { num: 1 })}</div>
+        ${F('Shown in the handbook as (optional)', ep + '.active', { ph: e.activeFrom !== '' && e.activeTo !== '' ? `${fmtHour(e.activeFrom)} – ${fmtHour(e.activeTo)}` : 'e.g. Night' })}`)}
       <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
       <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
       ${isFolderRef(e.media) ? `<label class="tog"><input type="checkbox" data-path="${esc(ep)}.keepPick" data-rr="1" ${e.keepPick ? '' : 'checked'} data-invert="1"> Pick a new default every turn</label>` : ''}
@@ -1917,7 +1929,10 @@ async function explore(id) {
   }
   const pool = [
     ...G.events.filter(ev => eligible(ev, 'wild:' + id)).map(ev => ({ w: ev.weight, ev })),
-    ...(w.encounters || []).filter(en => enemyById(en.enemy) && condsTrue(en.conds, S)).map(en => ({ w: en.weight, en })),
+    ...(w.encounters || []).filter(en => enemyById(en.enemy) && condsTrue(en.conds, S)).map(en => {
+      const foe = enemyById(en.enemy);
+      return { w: Math.max(0, num(en.weight, 1)) * (inActiveTime(foe, S.hour) ? Math.max(1, num(foe.activeBoost, 3)) : 1), en };
+    }),
   ];
   const pick = weighted(pool, x => x.w);
   if (pick && pick.ev) {
@@ -2383,7 +2398,7 @@ async function enemyInfo(e) {
   const v = await sheet({ title: e.name, html: `${screenMedia(e.media, 'smedia')}
     ${e.description ? `<p>${esc(e.description)}</p>` : ''}
     <div class="item"><div class="row sb"><span>Found in</span><b>${esc(where.join(', ') || 'Unknown')}</b></div>
-    <div class="row sb" style="margin-top:6px"><span>Most active</span><b>${esc(e.active || 'Unknown')}</b></div>
+    <div class="row sb" style="margin-top:6px"><span>Most active</span><b>${esc(activeLabel(e))}</b></div>
     <div class="row sb" style="margin-top:6px"><span>Defeated</span><b>${esc(num((S.kills || {})[e.id]))}×</b></div></div>
     <h3 style="margin-top:14px">Gallery</h3><div class="mgrid">${gal.map(id => `<button class="mcell" data-val="${esc(id)}">${thumbHTML(id)}</button>`).join('') || '<p class="muted small">Nothing yet.</p>'}</div>`,
     buttons: [{ label: 'Close', value: null }] });
