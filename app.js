@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-10 · 22';
+const APP_VERSION = '2026-12-11 · 23';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -100,8 +100,11 @@ function defaultGame(name) {
       { id: uid(), name: 'Wild 2', description: '', owned: true, price: 0, media: '' },
     ],
     labels: { explore: 'Explore', town: 'Town', rest: 'Rest', backpack: 'Backpack', handbook: 'Handbook', sleep: 'Sleep', returnHome: 'Return home' },
-    backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', misc: 'Miscellaneous' },
-    player: { startGold: 0 },
+    backpack: { weapons: 'Weapons', armour: 'Armour', consumables: 'Consumables', materials: 'Materials', misc: 'Miscellaneous' },
+    player: { startGold: 0, startItems: [], startWeapon: '', startArmour: '' },
+    items: [],
+    shop: { name: 'Shop', media: '', sellRate: 50, listings: [] },
+    workshop: { name: 'Workshop', media: '', listings: [], recipes: [] },
     screens: { explore: '', backpack: '', handbook: '', newDay: '' },
     terms: { factor: 'Factor', factors: 'Factors', trophy: 'Boss trophy', trophies: 'Boss trophies' },
     battle: { playerAttack: 10, factorScale: 10, defeatTitle: 'Defeat', defeatMedia: '', hitSounds: [], hitSoundsLater: [], hitDelay: 0.4 },
@@ -115,7 +118,7 @@ function defaultGame(name) {
 function normalise(g) {
   const d = defaultGame(g.name);
   for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
-  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens', 'terms', 'battle']) g[k] = Object.assign({}, d[k], g[k]);
+  for (const k of ['stats', 'time', 'rest', 'home', 'town', 'labels', 'backpack', 'player', 'screens', 'terms', 'battle', 'shop', 'workshop']) g[k] = Object.assign({}, d[k], g[k]);
   g.stats.s1 = Object.assign({}, d.stats.s1, g.stats.s1);
   g.stats.s2 = Object.assign({}, d.stats.s2, g.stats.s2);
   for (const k of Object.keys(d.terms)) if (!String(g.terms[k] || '').trim()) g.terms[k] = d.terms[k];
@@ -123,6 +126,9 @@ function normalise(g) {
   g.battle.hitSounds = (g.battle.hitSounds || []).map(x => (typeof x === 'string' ? { sound: x, chance: 100 } : x));
   g.wilds.forEach(w => { w.encounters = w.encounters || []; w.boss = Object.assign({ enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }, w.boss); });
   g.enemies.forEach(normEnemy);
+  g.items.forEach(normItem);
+  g.player.startItems = g.player.startItems || [];
+  g.shop.listings = g.shop.listings || []; g.workshop.listings = g.workshop.listings || []; g.workshop.recipes = g.workshop.recipes || [];
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
   g.events.forEach(e => { e.conds = e.conds || { mode: 'all', list: [] }; });
   return g;
@@ -139,6 +145,8 @@ const CONDS = {
   day:    { label: 'Day number',    d: () => ({ op: '>=', value: 2 }) },
   flag:   { label: 'Flag',          d: () => ({ flag: '', is: 'set' }) },
   chance: { label: 'Random chance', d: () => ({ value: 50 }) },
+  hasItem:  { label: 'Has item',             d: () => ({ item: G.items[0]?.id || '', op: '>=', value: 1 }) },
+  equipped: { label: 'Has item equipped',    d: () => ({ item: G.items[0]?.id || '' }) },
   trophies: { get label() { return G.terms.trophies + ' owned'; }, d: () => ({ op: '>=', value: 1 }) },
   enemyHp: { label: 'Battle: enemy HP %',     d: () => ({ op: '<=', value: 50 }) },
   turn:    { label: 'Battle: turn number',    d: () => ({ op: '>=', value: 3 }) },
@@ -155,6 +163,8 @@ const EFFECTS = {
   wild:     { label: 'Unlock wild location', d: () => ({ wild: G.wilds[0]?.id || '' }) },
   cutscene: { label: 'Play cutscene',        d: () => ({ cutscene: '' }) },
   enemyHp:  { label: 'Battle: enemy HP',     d: () => ({ mode: 'add', value: -10 }) },
+  giveItem: { label: 'Give item',            d: () => ({ item: G.items[0]?.id || '', value: 1 }) },
+  takeItem: { label: 'Take item',            d: () => ({ item: G.items[0]?.id || '', value: 1 }) },
 };
 const STEP_TYPES = [['line', 'Dialogue'], ['choice', 'Choice'], ['effects', 'Effects'], ['branch', 'If… jump'], ['label', 'Label'], ['end', 'End']];
 const STEP_NAME = Object.fromEntries(STEP_TYPES);
@@ -188,6 +198,10 @@ function tpl(name) {
     case 'option': return option('New option');
     case 'factor': return { id: uid(), name: `${G.terms.factor} ${G.factors.length + 1}`, start: 0 };
     case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100, media: '' };
+    case 'drop': return { id: uid(), item: G.items[0]?.id || '', chance: 50, min: 1, max: 1 };
+    case 'stack': return { id: uid(), item: G.items[0]?.id || '', count: 1 };
+    case 'listing': return { id: uid(), item: G.items[0]?.id || '', price: '', stock: '', conds: grp() };
+    case 'recipe': return { id: uid(), item: G.items[0]?.id || '', count: 1, ingredients: [], gold: 0, conds: grp() };
     case 'enemy': return normEnemy({ id: uid(), name: `Enemy ${G.enemies.length + 1}` });
     case 'phase': return phaseTpl('New phase');
     case 'attack': return attackTpl('New attack');
@@ -212,9 +226,19 @@ function phaseTpl(name) {
   return { id: uid(), name, media: '', introCutscene: '', attacks: [attackTpl('Strike', '1'), attackTpl('Taunt', '2')], transitions: [],
     s1Zero: { action: 'loss', to: '' }, s2Max: { action: 'loss', to: '', resetTo: 0, effects: [] } };
 }
+// ---- Items ----
+const ITEM_CATS = ['weapons', 'armour', 'consumables', 'materials', 'misc'];
+function normItem(it) {
+  const d = { name: 'Item', cat: 'misc', description: '', media: '', price: 10, sellPrice: '', noSell: false,
+    damage: 10, critChance: 0, critMult: 1.5, hitEffects: [], hitSounds: [],
+    defT1: 0, defT2: 0, attackBonus: 0, turnEffects: [],
+    useEffects: [], useText: '', useSound: '', inBattle: true, outside: true, useSteps: [] };
+  for (const k of Object.keys(d)) if (it[k] === undefined) it[k] = d[k];
+  return it;
+}
 function normEnemy(e) {
   const d = { name: 'Enemy', description: '', active: '', hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
-    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], triggers: [], hurtSounds: [], hurtSoundsLater: [], hurtDelay: 0.4,
+    expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], drops: [], triggers: [], hurtSounds: [], hurtSoundsLater: [], hurtDelay: 0.4,
     loss: { cutscene: '', defeat: 'never', defeatConds: grp(), defeatCutscene: '', effects: [] } };
   for (const k of Object.keys(d)) if (e[k] === undefined) e[k] = d[k];
   e.loss = Object.assign({}, d.loss, e.loss);
@@ -229,7 +253,7 @@ function normEnemy(e) {
   return e;
 }
 let G = null, S = null;
-let editTab = 'game', editCs = null, editEnemy = null, mediaFolder = '', mSel = null;
+let editTab = 'game', editCs = null, editEnemy = null, editItem = null, mediaFolder = '', mSel = null;
 let saveTimer = null;
 
 function setStatus(txt, ok) { const el = document.getElementById('status'); if (el) { el.textContent = txt; el.className = 'status' + (ok ? ' ok' : ''); } }
@@ -641,6 +665,18 @@ function b64ToBlob(s, type) {
 // =====================================================================
 // CONDITIONS + EFFECTS ENGINE (shared by cutscenes, events, and later battles)
 // =====================================================================
+// ---- Inventory: st.inventory is { itemId: count }, st.equipped is { weapon, armour } ----
+const itemById = id => G.items.find(i => i.id === id);
+function invOf(st) { if (!st.inventory || Array.isArray(st.inventory)) st.inventory = {}; return st.inventory; }
+const itemCount = (st, id) => num(invOf(st)[id]);
+function giveItem(st, id, n = 1) { if (!itemById(id) || n <= 0) return; const inv = invOf(st); inv[id] = num(inv[id]) + n; }
+function takeItem(st, id, n = 1) {
+  const inv = invOf(st); inv[id] = Math.max(0, num(inv[id]) - n);
+  if (!inv[id]) { delete inv[id]; const eq = st.equipped || {}; if (eq.weapon === id) eq.weapon = ''; if (eq.armour === id) eq.armour = ''; }
+}
+const weaponOf = st => itemById((st.equipped || {}).weapon);
+const armourOf = st => itemById((st.equipped || {}).armour);
+const sellPriceOf = it => (it.sellPrice === '' || it.sellPrice === undefined ? Math.round(num(it.price) * num(G.shop.sellRate, 50) / 100) : num(it.sellPrice));
 function cmp(a, op, b) {
   switch (op) { case '<': return a < b; case '<=': return a <= b; case '=': return a === b; case '>': return a > b; case '!=': return a !== b; default: return a >= b; }
 }
@@ -654,6 +690,8 @@ function condTrue(c, st) {
     case 'day': return cmp(num(st.day), c.op, num(c.value));
     case 'flag': return !!(st.flags || {})[c.flag] === (c.is !== 'unset');
     case 'chance': return Math.random() * 100 < num(c.value);
+    case 'hasItem': return cmp(itemCount(st, c.item), c.op, num(c.value));
+    case 'equipped': { const eq = st.equipped || {}; return !!c.item && (eq.weapon === c.item || eq.armour === c.item); }
     case 'trophies': return cmp((st.trophies || []).length, c.op, num(c.value));
     case 'enemyHp': return !!BATTLE && cmp(Math.round(BATTLE.hp / Math.max(1, num(BATTLE.enemy.hp, 1)) * 100), c.op, num(c.value));
     case 'turn': return !!BATTLE && cmp(BATTLE.turn, c.op, num(c.value));
@@ -680,6 +718,8 @@ function applyEffects(list, st) {
       case 'time': st.hour = num(st.hour) + v; break;
       case 'flag': if (e.flag) { st.flags = st.flags || {}; if (e.value === 'unset') delete st.flags[e.flag]; else st.flags[e.flag] = true; } break;
       case 'wild': if (e.wild && !st.ownedWilds.includes(e.wild)) st.ownedWilds.push(e.wild); break;
+      case 'giveItem': if (e.item) giveItem(st, e.item, Math.max(0, Math.round(v))); break;
+      case 'takeItem': if (e.item) takeItem(st, e.item, Math.max(0, Math.round(v))); break;
       case 'enemyHp': if (BATTLE) BATTLE.hp = clamp(upd(BATTLE.hp), 0, num(BATTLE.enemy.hp, 1)); break;
       case 'cutscene': if (e.cutscene) out.cutscene = e.cutscene; break;
     }
@@ -946,7 +986,7 @@ async function importGameFile(f) {
 // =====================================================================
 // EDITOR — form builders
 // =====================================================================
-const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['enemies', 'Enemies'], ['battle', 'Battle'], ['time', 'Time & rest']];
+const TABS = [['game', 'Game'], ['stats', 'Stats & factors'], ['places', 'Places'], ['media', 'Media'], ['cutscenes', 'Cutscenes'], ['events', 'Events'], ['enemies', 'Enemies'], ['items', 'Items'], ['shop', 'Shop & workshop'], ['battle', 'Battle'], ['time', 'Time & rest']];
 
 function F(label, path, o = {}) {
   const v = getPath(G, path) ?? '';
@@ -965,6 +1005,11 @@ function SEL(label, path, opts, o = {}) {
 }
 const CHK = (label, path) => `<label class="tog"><input type="checkbox" data-path="${esc(path)}" data-rr="1" ${getPath(G, path) ? 'checked' : ''}> ${esc(label)}</label>`;
 const termFix = () => { for (const k of ['factor', 'factors']) if (!String(G.terms[k] || '').trim()) G.terms[k] = k === 'factor' ? 'Factor' : 'Factors'; };
+const catName = c => G.backpack[c] || c;
+const itemOpts = (cat, none) => {
+  const list = G.items.filter(i => !cat || i.cat === cat).map(i => [i.id, cat ? i.name : `${i.name} · ${catName(i.cat)}`]);
+  return none ? [['', none], ...list] : (list.length ? list : [['', cat ? `(no ${catName(cat).toLowerCase()} yet)` : '(no items yet)']]);
+};
 const enemyOpts = () => G.enemies.length ? G.enemies.map(e => [e.id, e.name]) : [['', '(no enemies yet)']];
 const statOpts = () => [['s1', G.stats.s1.name], ['s2', G.stats.s2.name]];
 const factorOpts = () => G.factors.length ? G.factors.map(f => [f.id, f.name]) : [['', `(no ${G.terms.factors.toLowerCase()})`]];
@@ -983,6 +1028,8 @@ function condsUI(path, title) {
     if (c.type === 'stat') fields = SEL(null, p + '.stat', statOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'factor') fields = SEL(null, p + '.factor', factorOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.is', [['set', 'is on'], ['unset', 'is off']]);
+    else if (c.type === 'hasItem') fields = SEL(null, p + '.item', itemOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
+    else if (c.type === 'equipped') fields = SEL(null, p + '.item', [...itemOpts('weapons'), ...itemOpts('armour')].filter(o => o[0]));
     else if (c.type === 'lastAttack') fields = F(null, p + '.name', { ph: 'attack name' });
     else if (c.type === 'chance') fields = F(null, p + '.value', { num: 1 }) + '<span class="unit">% chance</span>';
     else fields = SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 }) + (c.type === 'hour' ? '<span class="unit">(0–24)</span>' : '');
@@ -1003,6 +1050,7 @@ function effectsUI(path, title = 'Effects') {
     else if (e.type === 'gold' || e.type === 'exp' || e.type === 'enemyHp') fields = SEL(null, p + '.mode', MODES) + F(null, p + '.value', { num: 1 });
     else if (e.type === 'time') fields = F(null, p + '.value', { num: 1 }) + '<span class="unit">hours</span>';
     else if (e.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.value', [['set', 'turn on'], ['unset', 'turn off']]);
+    else if (e.type === 'giveItem' || e.type === 'takeItem') fields = SEL(null, p + '.item', itemOpts()) + F(null, p + '.value', { num: 1 }) + '<span class="unit">×</span>';
     else if (e.type === 'wild') fields = SEL(null, p + '.wild', wildOpts());
     else if (e.type === 'cutscene') fields = SEL(null, p + '.cutscene', csOpts('— choose —'));
     return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(EFFECTS).map(([k, v]) => [k, v.label]), { kind: 'eff' })}${xBtn(path, i)}</div><div class="cf">${fields}</div></div>`;
@@ -1053,8 +1101,10 @@ function tabGame() {
       `${F('Game name', 'name')}
       ${F('Description (optional)', 'description', { area: 1 })}
       ${F('Starting gold', 'player.startGold', { num: 1 })}
+      ${SUB('Starting items', `<div class="grid2">${SEL('Starting weapon', 'player.startWeapon', itemOpts('weapons', '— none —'))}${SEL('Starting armour', 'player.startArmour', itemOpts('armour', '— none —'))}</div>
+        ${stacksUI('player.startItems', 'Also in the backpack')}`)}
       ${SEL('Opening cutscene (plays when a new run starts)', 'openingCutscene', csOpts())}`) +
-    SECT('game-next', 'Coming next', '', `<p class="muted" style="margin:0">Enemies, battles, items, the shop and the skill tree come in steps 3–5. They'll appear here as new tabs.</p>`);
+    SECT('game-next', 'Coming next', '', `<p class="muted" style="margin:0">The skill tree comes in step 5.</p>`);
 }
 function tabStats() {
   return SECT('s1', G.stats.s1.name, 'Starts full. Enemies reduce it; reaching 0 is bad.',
@@ -1076,7 +1126,7 @@ function tabPlaces() {
         ${F('Return home', 'labels.returnHome')}`)}
       ${SUB(L.explore + ' screen', `<p class="muted small">The list of wild locations you pick from.</p>${mediaBtn('Image / video', 'screens.explore', 'screen')}`)}
       ${SUB(L.backpack, `${mediaBtn('Image / video', 'screens.backpack', 'screen')}
-        <div class="grid2">${F('Weapons section', 'backpack.weapons')}${F('Armour section', 'backpack.armour')}${F('Consumables section', 'backpack.consumables')}${F('Miscellaneous section', 'backpack.misc')}</div>`)}
+        <div class="grid2">${F('Weapons section', 'backpack.weapons')}${F('Armour section', 'backpack.armour')}${F('Consumables section', 'backpack.consumables')}${F('Materials section', 'backpack.materials')}${F('Miscellaneous section', 'backpack.misc')}</div>`)}
       ${SUB(L.handbook, mediaBtn('Image / video', 'screens.handbook', 'screen'))}
       ${SUB('New day screen', `<p class="muted small">Shown behind “Day N” each morning.</p>${mediaBtn('Image / video', 'screens.newDay', 'screen')}`)}`;
   const town = `${F('Name', 'town.name', { rr: 1 })}${F('Description', 'town.description', { area: 1 })}${mediaBtn('Town screen image / video', 'town.media', 'screen')}
@@ -1251,6 +1301,80 @@ function csDetail() {
     <div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>
     <div class="sec row"><button class="btn small" data-act="dupCs">Duplicate cutscene</button><button class="btn small danger" data-act="delCs">Delete cutscene</button></div>`;
 }
+function tabItems() {
+  if (editItem) return itemDetail();
+  return `<div class="sec"><h3>Items</h3><p class="muted">Weapons and armour are equipped from the backpack; consumables are used up; materials are for crafting at the workshop.</p></div>` +
+    ITEM_CATS.map(c => {
+      const list = G.items.filter(i => i.cat === c);
+      return SECT('items-' + c, `${catName(c)} · ${list.length}`, '', `${list.map(i => `<div class="item"><div class="row sb">${refThumb(i.media, '<span class="th ph">◆</span>')}
+          <div style="flex:1"><b>${esc(i.name)}</b><div class="muted small">${esc(itemSummary(i))}</div></div>
+          <button class="btn small gold" data-act="openItem" data-id="${esc(i.id)}">Edit</button></div></div>`).join('')}
+        <button class="btn small" style="margin-top:8px" data-act="newItem" data-cat="${c}">+ New ${esc(catName(c).toLowerCase().replace(/s$/, ''))}</button>`);
+    }).join('');
+}
+function itemSummary(i) {
+  const bits = [`${num(i.price)} gold`];
+  if (i.cat === 'weapons') bits.unshift(`${num(i.damage)} damage${num(i.critChance) ? `, ${num(i.critChance)}% crit` : ''}`);
+  if (i.cat === 'armour') bits.unshift([num(i.defT1) && `−${num(i.defT1)}% type 1`, num(i.defT2) && `−${num(i.defT2)}% type 2`, num(i.attackBonus) && `+${num(i.attackBonus)} attack`].filter(Boolean).join(', ') || 'no bonuses yet');
+  if (i.cat === 'consumables') bits.unshift(`${i.useEffects.length} effect${i.useEffects.length === 1 ? '' : 's'}`);
+  return bits.join(' · ');
+}
+function itemDetail() {
+  const ii = G.items.findIndex(i => i.id === editItem);
+  if (ii < 0) { editItem = null; return tabItems(); }
+  const it = G.items[ii], p = `items.${ii}`;
+  let kind = '';
+  if (it.cat === 'weapons') kind = SECT('it-weapon', 'Weapon', 'Attacking uses the equipped weapon’s damage instead of the base attack from the Battle tab.',
+    `<div class="grid3">${F('Damage', p + '.damage', { num: 1 })}${F('Critical chance %', p + '.critChance', { num: 1 })}${F('Critical ×', p + '.critMult', { num: 1 })}</div>
+     ${effectsUI(p + '.hitEffects', 'Effects when it hits')}
+     ${soundListUI('Hit sounds (replace the default hit sounds)', p + '.hitSounds', '')}`);
+  if (it.cat === 'armour') kind = SECT('it-armour', 'Armour', 'Works while equipped.',
+    `<div class="grid2">${F(`Type 1 reduction % (${G.stats.s1.name})`, p + '.defT1', { num: 1 })}${F(`Type 2 reduction % (${G.stats.s2.name})`, p + '.defT2', { num: 1 })}</div>
+     ${F('Bonus attack damage', p + '.attackBonus', { num: 1 })}
+     ${effectsUI(p + '.turnEffects', 'Effects at the start of each of your battle turns')}`);
+  if (it.cat === 'consumables') kind = SECT('it-use', 'When used', 'Using an item in battle ends your turn.',
+    `${CHK('Can be used in battle', p + '.inBattle')}${CHK('Can be used outside battle', p + '.outside')}
+     ${F('Message', p + '.useText', { ph: 'You drink the potion.' })}
+     ${soundField('Sound', p + '.useSound', p + '.useSoundChance')}
+     ${effectsUI(p + '.useEffects', 'Effects')}
+     ${inlineDialogueUI('itdlg-' + it.id, p + '.useSteps', it.useSteps, 'Optional lines and choices shown when it’s used.')}`);
+  return `<div class="sec"><div class="row sb"><button class="btn small" data-act="closeItem">‹ All items</button><button class="btn small" data-act="dupItem">Duplicate</button></div></div>
+    ${SECT('it-basic', 'Basics', '', `${F('Name', p + '.name', { rr: 1 })}
+      ${SEL('Type', p + '.cat', ITEM_CATS.map(c => [c, catName(c)]))}
+      ${F('Description', p + '.description', { area: 1, rows: 2 })}
+      ${mediaBtn('Picture', p + '.media', 'screen')}
+      <div class="grid2">${F('Shop price (gold)', p + '.price', { num: 1, rr: 1 })}${F('Sells for (blank = ' + num(G.shop.sellRate, 50) + '%)', p + '.sellPrice', { ph: String(sellPriceOf({ price: it.price, sellPrice: '' })) })}</div>
+      ${CHK('Can’t be sold (key item)', p + '.noSell')}`)}
+    ${kind}
+    <div class="sec row"><button class="btn small danger" data-act="delItem">Delete item</button></div>`;
+}
+function listingsUI(path, hint) {
+  const list = getPath(G, path);
+  return `${hint ? `<p class="muted small">${esc(hint)}</p>` : ''}${list.map((l, i) => {
+    const it = itemById(l.item);
+    return `<div class="opt"><div class="ctop">${SEL(null, `${path}.${i}.item`, itemOpts())}${xBtn(path, i)}</div>
+      <div class="grid2">${F('Price (blank = item price)', `${path}.${i}.price`, { ph: it ? String(num(it.price)) : '' })}${F('Stock per run (blank = unlimited)', `${path}.${i}.stock`, { ph: '∞' })}</div>
+      ${condsUI(`${path}.${i}.conds`, 'Only for sale if')}</div>`;
+  }).join('')}<button class="btn small" style="margin-top:8px" data-act="addTo" data-path="${esc(path)}" data-tpl="listing">+ Item for sale</button>`;
+}
+function tabShop() {
+  const W = G.workshop;
+  return SECT('shop', G.shop.name || 'Shop', 'In town. Players buy and sell items here, and buy wild locations (set which ones and their prices in Places → Wild locations).',
+      `<div class="grid2">${F('Name', 'shop.name', { rr: 1 })}${F('Sell-back rate %', 'shop.sellRate', { num: 1, rr: 1 })}</div>
+      ${mediaBtn('Image / video', 'shop.media', 'screen')}
+      ${SUB('For sale', listingsUI('shop.listings'))}`) +
+    SECT('workshop', W.name || 'Workshop', 'In town. Players buy materials and craft items from recipes.',
+      `${F('Name', 'workshop.name', { rr: 1 })}${mediaBtn('Image / video', 'workshop.media', 'screen')}
+      ${SUB('Materials for sale', listingsUI('workshop.listings'))}
+      ${SUB('Recipes', `${W.recipes.map((r, i) => {
+        const p = `workshop.recipes.${i}`, it = itemById(r.item);
+        return SECT('rec-' + r.id, `Makes: ${it ? it.name : '?'}${num(r.count, 1) > 1 ? ' ×' + num(r.count, 1) : ''}`, '', `
+          <div class="ctop">${SEL(null, p + '.item', itemOpts())}${xBtn('workshop.recipes', i)}</div>
+          <div class="grid2">${F('How many it makes', p + '.count', { num: 1, rr: 1 })}${F('Gold cost', p + '.gold', { num: 1 })}</div>
+          ${stacksUI(p + '.ingredients', 'Ingredients', '+ Ingredient')}
+          ${condsUI(p + '.conds', 'Only craftable if')}`, 'item');
+      }).join('')}<button class="btn small" style="margin-top:8px" data-act="addTo" data-path="workshop.recipes" data-tpl="recipe">+ Recipe</button>`)}`);
+}
 function tabBattle() {
   return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
       F('Base attack damage', 'battle.playerAttack', { num: 1 }) +
@@ -1307,6 +1431,13 @@ function soundListUI(label, path, hint) {
       ${o && o.sound ? `<label class="f chance"><span>Chance it plays (%)</span><input class="in" data-path="${esc(path)}.${i}.chance" data-num="1" type="number" inputmode="decimal" value="${esc(o.chance ?? 100)}"></label>` : ''}</div>`).join('')}
     ${hint && !list.length ? `<p class="muted small" style="margin:4px 0 0">${esc(hint)}</p>` : ''}
     <button class="btn small" style="margin-top:6px" data-act="addTo" data-path="${esc(path)}" data-tpl="sound">+ Sound</button></div>`;
+}
+// Rows of "item × count".
+function stacksUI(path, label, addLabel = '+ Item', cat) {
+  const list = getPath(G, path) || [];
+  return `<div class="f"><span class="fl">${esc(label)}</span>
+    ${list.map((x, i) => `<div class="ctop stackrow">${SEL(null, `${path}.${i}.item`, itemOpts(cat))}${F(null, `${path}.${i}.count`, { num: 1 })}${xBtn(path, i)}</div>`).join('')}
+    <button class="btn small" style="margin-top:6px" data-act="addTo" data-path="${esc(path)}" data-tpl="stack">${esc(addLabel)}</button></div>`;
 }
 // A step list edited in place (no separate cutscene needed).
 function inlineDialogueUI(key, listPath, steps, hint) {
@@ -1380,7 +1511,10 @@ function enemyDetail() {
         ${SEL('Cutscene', `${ep}.triggers.${i}.cutscene`, csOpts())}</div>`).join('') +
       `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.triggers" data-tpl="trigger">+ Trigger</button>`)}
     ${SECT('en-rewards', 'Rewards for winning', '', `<div class="grid2">${F('EXP min', ep + '.expMin', { num: 1 })}${F('EXP max', ep + '.expMax', { num: 1 })}${F('Gold min', ep + '.goldMin', { num: 1 })}${F('Gold max', ep + '.goldMax', { num: 1 })}</div>
-      <p class="muted small">Material drops come with items in step 4.</p>
+      ${SUB('Item drops', `<p class="muted small">Each drop rolls its own chance when you win.</p>
+        ${e.drops.map((d, i) => `<div class="opt"><div class="ctop">${SEL(null, `${ep}.drops.${i}.item`, itemOpts())}${xBtn(ep + '.drops', i)}</div>
+          <div class="grid3">${F('Chance %', `${ep}.drops.${i}.chance`, { num: 1 })}${F('Min', `${ep}.drops.${i}.min`, { num: 1 })}${F('Max', `${ep}.drops.${i}.max`, { num: 1 })}</div></div>`).join('')}
+        <button class="btn small" data-act="addTo" data-path="${ep}.drops" data-tpl="drop">+ Drop</button>`)}
       ${effectsUI(ep + '.victoryEffects', 'Extra effects')}
       ${SEL('Victory cutscene', ep + '.victoryCutscene', csOpts())}`)}
     ${SECT('en-loss', 'Losing to this enemy', 'Happens when a phase’s rule says “The player loses”.', `${SEL('Loss cutscene', ep + '.loss.cutscene', csOpts())}
@@ -1422,7 +1556,7 @@ function tabTime() {
 }
 function editorBody() {
   termFix();
-  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, enemies: tabEnemies, battle: tabBattle, time: tabTime }[editTab] || tabGame)();
+  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, enemies: tabEnemies, items: tabItems, shop: tabShop, battle: tabBattle, time: tabTime }[editTab] || tabGame)();
 }
 function renderEditor() {
   const scroll = window.scrollY;
@@ -1590,13 +1724,23 @@ async function preview(id) {
 // =====================================================================
 function makeRun() {
   const factors = {}; G.factors.forEach(f => (factors[f.id] = num(f.start)));
-  return {
+  const st = {
     gameId: G.id, day: 1, hour: G.time.dayStart, place: 'home',
     s1: G.stats.s1.max, s2: 0, factors,
     gold: num(G.player.startGold), exp: 0,
     ownedWilds: G.wilds.filter(w => w.owned).map(w => w.id),
-    inventory: [], flags: {}, seen: {}, encountered: {}, kills: {}, trophies: [], started: Date.now(),
+    inventory: {}, equipped: { weapon: '', armour: '' }, stock: {}, flags: {}, seen: {}, encountered: {}, kills: {}, trophies: [], started: Date.now(),
   };
+  return startKit(st);
+}
+// Starting items and equipment from the Game tab.
+function startKit(st) {
+  for (const s2 of G.player.startItems || []) giveItem(st, s2.item, Math.max(0, Math.round(num(s2.count, 1))));
+  for (const slot of ['weapon', 'armour']) {
+    const id = G.player['start' + slot[0].toUpperCase() + slot.slice(1)];
+    if (id && itemById(id)) { if (!itemCount(st, id)) giveItem(st, id, 1); st.equipped[slot] = id; }
+  }
+  return st;
 }
 function snapshotDay() { const c = clone(S); delete c.dayStart; S.dayStart = c; }
 function reconcile() {
@@ -1608,6 +1752,9 @@ function reconcile() {
   S.ownedWilds = S.ownedWilds.filter(id => ids.has(id));
   for (const w of G.wilds) if (w.owned && !S.ownedWilds.includes(w.id)) S.ownedWilds.push(w.id);
   if (!['home', 'town'].includes(S.place)) S.place = 'home';
+  const inv = invOf(S); for (const id of Object.keys(inv)) if (!itemById(id) || !(num(inv[id]) > 0)) delete inv[id];
+  S.equipped = Object.assign({ weapon: '', armour: '' }, S.equipped); S.stock = S.stock || {};
+  for (const slot of ['weapon', 'armour']) if (S.equipped[slot] && !itemCount(S, S.equipped[slot])) S.equipped[slot] = '';
 }
 
 // ---- Events ----
@@ -1708,7 +1855,8 @@ function renderPlay(view) {
   } else if (S.place === 'town') {
     media = G.town.media;
     place = `<h2>${esc(G.town.name)}</h2>${G.town.description ? `<p class="muted">${esc(G.town.description)}</p>` : ''}`;
-    menu = `<button class="btn" disabled>Shop <span class="k">step 4</span></button>
+    menu = `<button class="btn" data-act="shop">${esc(G.shop.name || 'Shop')}</button>
+            <button class="btn" data-act="workshop">${esc(G.workshop.name || 'Workshop')}</button>
             ${G.town.reduce.enabled ? `<button class="btn" data-act="reduce">${esc(G.town.reduce.name || G.terms.factor + ' reduction')}</button>` : ''}
             <button class="btn" data-act="leaveTown">${esc(L.returnHome)} <span class="k">+1 h</span></button>`;
   } else {
@@ -1855,6 +2003,12 @@ function runBattle(enemyId, st, opts = {}) {
     applyEffects(e.victoryEffects, st);
     let extra = '';
     if (B.boss) { if (!st.trophies.includes(e.id)) st.trophies.push(e.id); else st.trophies.push(e.id + ':' + uid()); extra = `, +1 ${G.terms.trophy}`; }
+    for (const d of e.drops || []) {
+      const it = itemById(d.item);
+      if (!it || Math.random() * 100 >= num(d.chance)) continue;
+      const n = rint(Math.max(1, num(d.min, 1)), Math.max(1, num(d.max, 1)));
+      giveItem(st, it.id, n); extra += `, ${it.name}${n > 1 ? ' ×' + n : ''}`;
+    }
     refresh();
     await say(`${e.name} is defeated! +${exp} EXP, +${gold} gold${extra}.`);
     return 'win';
@@ -1918,6 +2072,8 @@ function runBattle(enemyId, st, opts = {}) {
       amt = amt * (1 + avg * num(G.battle.factorScale) / 100);
     }
     if (B.defending) amt = amt / 2;
+    const ar = armourOf(st);
+    if (ar) amt = amt * (1 - clamp(num(t2 ? ar.defT2 : ar.defT1), 0, 100) / 100);
     return Math.max(0, Math.round(amt));
   }
   function applyHit(a, amt) {
@@ -1984,21 +2140,33 @@ function runBattle(enemyId, st, opts = {}) {
           else if (!ph.media && isFolderRef(e.media) && !e.keepPick) B.baseMedia = pickFresh(e.media, B.shown);
           refresh();
         }
+        const arT = armourOf(st);
+        if (arT && arT.turnEffects.length) { await effects(arT.turnEffects); r = await settle(); if (r) return r; }
         const act = await chooseAct();
-        if (act === 'backpack') { await sheet({ title: G.labels.backpack, html: `${screenMedia(G.screens.backpack, 'smedia')}<p class="muted">Weapons, armour and consumables arrive in step 4. Opening the backpack doesn't use your turn.</p>`, buttons: [{ label: 'Close', value: 1 }] }); continue; }
+        if (act === 'backpack') {
+          const used = await openBackpack(st, true);
+          refresh();
+          if (!used) continue; // equipping or just looking doesn't use the turn
+          if (used.msg) await say(used.msg);
+        }
         if (act === 'attack') {
-          const dmg = Math.max(0, Math.round(num(G.battle.playerAttack)));
+          const w = weaponOf(st), ar = armourOf(st);
+          let dmg = (w ? num(w.damage) : num(G.battle.playerAttack)) + (ar ? num(ar.attackBonus) : 0);
+          const crit = !!w && Math.random() * 100 < num(w.critChance);
+          if (crit) dmg *= num(w.critMult, 1.5);
+          dmg = Math.max(0, Math.round(dmg));
           B.hp = Math.max(0, B.hp - dmg); B.flash = pickFrom(e.hurtMedia) || ''; refresh();
           if (dmg > 0) {
             const real = l => (l || []).filter(o => o && o.sound);
-            const now = real(e.hurtSounds).length ? real(e.hurtSounds) : real(G.battle.hitSounds);
+            const now = real(e.hurtSounds).length ? real(e.hurtSounds) : real(w && w.hitSounds).length ? real(w.hitSounds) : real(G.battle.hitSounds);
             now.forEach(o => sound(o.sound, o.chance));
             const ownLater = real(e.hurtSoundsLater);
             const later = ownLater.length ? ownLater : real(G.battle.hitSoundsLater);
             const delay = Math.max(0, num(ownLater.length ? e.hurtDelay : G.battle.hitDelay, 0.4)) * 1000;
             if (later.length) setTimeout(() => later.forEach(o => sound(o.sound, o.chance)), delay);
           }
-          await say(`You attack ${e.name} for ${dmg} damage.`);
+          await say(`You attack ${e.name}${w ? ' with ' + w.name : ''} for ${dmg} damage${crit ? ' — critical hit!' : '.'}`);
+          if (w && dmg > 0 && w.hitEffects.length) await effects(w.hitEffects);
           B.flash = ''; refresh();
         } else if (act === 'defend') {
           B.defending = true; await say('You brace yourself. The next attack is halved.');
@@ -2062,11 +2230,140 @@ async function rest() {
   await arriveHome(`You rest for an hour. ${G.stats.s1.name} +${S.s1 - b1}, ${G.stats.s2.name} −${b2 - S.s2}.`);
 }
 async function goTown() { S.place = 'town'; await saveRun(); renderPlay(); await runEvent('town'); renderPlay(); }
-function backpack() {
-  const B = G.backpack;
-  sheet({ title: G.labels.backpack, html: screenMedia(G.screens.backpack, 'smedia') + [B.weapons, B.armour, B.consumables, B.misc].map(c =>
-    `<div class="item"><h3>${esc(c)}</h3><p class="muted small" style="margin:4px 0 0">Empty.</p></div>`).join('') +
-    `<p class="muted small">Items arrive in step 4.</p>`, buttons: [{ label: 'Close', value: 1 }] });
+// ---- Backpack ----
+let bpCat = 'weapons';
+const itemRow = (it, right, sub = '') => `<div class="irow">${refThumb(it.media, '<span class="th ph">◆</span>')}
+  <div class="grow"><b>${esc(it.name)}</b>${sub ? `<div class="muted small">${sub}</div>` : ''}</div>${right}</div>`;
+function itemStats(it) {
+  if (it.cat === 'weapons') return `${num(it.damage)} damage${num(it.critChance) ? ` · ${num(it.critChance)}% critical (×${num(it.critMult, 1.5)})` : ''}`;
+  if (it.cat === 'armour') return [num(it.defT1) && `−${num(it.defT1)}% ${G.stats.s1.name} damage`, num(it.defT2) && `−${num(it.defT2)}% ${G.stats.s2.name} gain`, num(it.attackBonus) && `+${num(it.attackBonus)} attack`].filter(Boolean).join(' · ');
+  if (it.cat === 'consumables') return [it.inBattle && 'usable in battle', it.outside && 'usable outside battle'].filter(Boolean).join(' · ');
+  return '';
+}
+// Returns { msg } when an item was used (in battle that ends the turn), otherwise null.
+async function openBackpack(st, inBattle) {
+  for (;;) {
+    const inv = invOf(st), eq = st.equipped || (st.equipped = { weapon: '', armour: '' });
+    const ids = Object.keys(inv).filter(id => (itemById(id) || {}).cat === bpCat).sort((x, y) => itemById(x).name.localeCompare(itemById(y).name));
+    const cnt = c => Object.keys(inv).filter(id => (itemById(id) || {}).cat === c).length;
+    const html = `${screenMedia(G.screens.backpack, 'smedia')}
+      <div class="chips bpcats">${ITEM_CATS.map(c => `<button class="chip" data-val="cat:${c}" aria-pressed="${c === bpCat}">${esc(catName(c))}${cnt(c) ? ' · ' + cnt(c) : ''}</button>`).join('')}</div>
+      ${inBattle ? `<p class="muted small" style="margin:8px 0 0">Switching weapon or armour doesn’t use your turn. Using an item does.</p>` : ''}
+      <div class="ilist">${ids.map(id => {
+        const it = itemById(id), on = eq.weapon === id || eq.armour === id;
+        return `<button class="irowbtn" data-val="item:${esc(id)}">${itemRow(it, `<b class="qty">×${inv[id]}</b>`, (on ? '<span class="eq">Equipped</span> ' : '') + esc(itemStats(it)))}</button>`;
+      }).join('') || '<p class="muted">Nothing here.</p>'}</div>`;
+    const v = await sheet({ title: `${G.labels.backpack} · ${num(st.gold)} gold`, html, buttons: [{ label: 'Close', value: null }] });
+    if (!v) return null;
+    if (v.startsWith('cat:')) { bpCat = v.slice(4); continue; }
+    const r = await itemSheet(st, v.slice(5), inBattle);
+    if (r) return r;
+  }
+}
+async function itemSheet(st, id, inBattle) {
+  const it = itemById(id); if (!it) return null;
+  const eq = st.equipped, slot = it.cat === 'weapons' ? 'weapon' : it.cat === 'armour' ? 'armour' : '';
+  const btns = [];
+  if (slot) btns.push(eq[slot] === id ? { label: 'Unequip', value: 'unequip' } : { label: 'Equip', cls: 'gold', value: 'equip' });
+  if (it.cat === 'consumables' && (inBattle ? it.inBattle : it.outside)) btns.push({ label: inBattle ? 'Use (ends your turn)' : 'Use', cls: 'gold', value: 'use' });
+  btns.push({ label: 'Back', value: null });
+  const c = await sheet({ title: it.name, html: `${screenMedia(it.media, 'smedia')}${it.description ? `<p>${esc(it.description)}</p>` : ''}
+    <p class="muted small">${esc(itemStats(it))}${itemStats(it) ? ' · ' : ''}You have ${itemCount(st, id)}</p>`, buttons: btns });
+  if (c === 'equip') { eq[slot] = id; toast(`Equipped ${it.name}`); if (!st.preview) await saveRun(); }
+  else if (c === 'unequip') { eq[slot] = ''; toast(`Unequipped ${it.name}`); if (!st.preview) await saveRun(); }
+  else if (c === 'use') return useItem(st, it);
+  return null;
+}
+async function useItem(st, it) {
+  takeItem(st, it.id, 1);
+  playSound(it.useSound, it.useSoundChance);
+  const r = applyEffects(it.useEffects, st);
+  if (it.useSteps && it.useSteps.length) await playCutscene({ steps: it.useSteps }, st, { startMedia: BATTLE ? BATTLE.shown : '' });
+  if (r.cutscene) await playCutscene(r.cutscene, st);
+  if (!st.preview) await saveRun();
+  return { msg: fillText(it.useText || `You use ${it.name}.`, st) };
+}
+async function backpack() {
+  const r = await openBackpack(S, false);
+  renderPlay();
+  if (r && r.msg) toast(r.msg);
+  if (S.hour >= G.time.dayEnd) return sleep(true);
+}
+
+// ---- Shop & workshop ----
+const listPrice = l => { const it = itemById(l.item); return l.price === '' || l.price === undefined ? num(it && it.price) : num(l.price); };
+const stockLeft = l => (l.stock === '' || l.stock === undefined ? Infinity : Math.max(0, num(l.stock) - num(S.stock[l.id])));
+function listingRows(list) {
+  return list.filter(l => itemById(l.item) && condsTrue(l.conds, S)).map(l => {
+    const it = itemById(l.item), price = listPrice(l), left = stockLeft(l), ok = left > 0 && S.gold >= price;
+    return itemRow(it, `<button class="btn small${ok ? ' gold' : ''}" data-val="buy:${esc(l.id)}" ${ok ? '' : 'disabled'}>${left > 0 ? price + ' gold' : 'Sold out'}</button>`,
+      esc([it.description, itemStats(it), left !== Infinity && left > 0 ? `${left} left` : ''].filter(Boolean).join(' · ')) + (itemCount(S, it.id) ? ` · <i>have ${itemCount(S, it.id)}</i>` : ''));
+  }).join('') || '<p class="muted">Nothing for sale right now.</p>';
+}
+async function buyListing(list, lid) {
+  const l = list.find(x => x.id === lid), it = l && itemById(l.item); if (!it) return;
+  const price = listPrice(l);
+  if (stockLeft(l) <= 0 || S.gold < price) return;
+  S.gold -= price; giveItem(S, it.id, 1); S.stock[l.id] = num(S.stock[l.id]) + 1;
+  toast(`Bought ${it.name}`); await saveRun(); renderPlay();
+}
+async function shopScreen() {
+  let tab = 'buy';
+  for (;;) {
+    let body = '';
+    if (tab === 'buy') body = listingRows(G.shop.listings);
+    else if (tab === 'sell') {
+      const inv = invOf(S);
+      body = Object.keys(inv).map(itemById).filter(it => it && !it.noSell).sort((x, y) => x.name.localeCompare(y.name)).map(it =>
+        itemRow(it, `<button class="btn small gold" data-val="sell:${esc(it.id)}">+${sellPriceOf(it)} gold</button>`, `have ${inv[it.id]}${(S.equipped.weapon === it.id || S.equipped.armour === it.id) ? ' · equipped' : ''}`)).join('') || '<p class="muted">You have nothing to sell.</p>';
+    } else {
+      const avail = G.wilds.filter(w => !S.ownedWilds.includes(w.id) && !w.owned);
+      body = avail.map(w => { const ok = S.gold >= num(w.price);
+        return `<div class="irow">${refThumb(stablePick(w.media), '<span class="th ph">⛰</span>')}<div class="grow"><b>${esc(w.name)}</b>${w.description ? `<div class="muted small">${esc(w.description)}</div>` : ''}</div>
+          <button class="btn small${ok ? ' gold' : ''}" data-val="wild:${esc(w.id)}" ${ok ? '' : 'disabled'}>${num(w.price)} gold</button></div>`; }).join('') || '<p class="muted">No new places for sale.</p>';
+    }
+    const v = await sheet({ title: `${G.shop.name} · ${S.gold} gold`, html: `${screenMedia(G.shop.media, 'smedia')}
+      <div class="chips bpcats">${[['buy', 'Buy'], ['sell', 'Sell'], ['places', 'Places']].map(([k, l]) => `<button class="chip" data-val="tab:${k}" aria-pressed="${k === tab}">${l}</button>`).join('')}</div>
+      <div class="ilist">${body}</div>`, buttons: [{ label: 'Leave', value: null }] });
+    if (!v) return;
+    const [k, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
+    if (k === 'tab') tab = id;
+    else if (k === 'buy') await buyListing(G.shop.listings, id);
+    else if (k === 'sell') { const it = itemById(id); if (it && itemCount(S, id)) { takeItem(S, id, 1); S.gold += sellPriceOf(it); toast(`Sold ${it.name}`); await saveRun(); renderPlay(); } }
+    else if (k === 'wild') { const w = G.wilds.find(x => x.id === id); if (w && S.gold >= num(w.price) && !S.ownedWilds.includes(id)) { S.gold -= num(w.price); S.ownedWilds.push(id); toast(`${w.name} unlocked — find it under ${G.labels.explore}`); await saveRun(); renderPlay(); } }
+  }
+}
+function recipeOk(r) {
+  return (r.ingredients || []).every(g => itemById(g.item) && itemCount(S, g.item) >= Math.max(1, num(g.count, 1))) && S.gold >= num(r.gold);
+}
+async function workshopScreen() {
+  let tab = 'craft';
+  for (;;) {
+    let body = '';
+    if (tab === 'craft') {
+      body = G.workshop.recipes.filter(r => itemById(r.item) && condsTrue(r.conds, S)).map(r => {
+        const it = itemById(r.item), n = Math.max(1, num(r.count, 1)), ok = recipeOk(r);
+        const needs = (r.ingredients || []).filter(g => itemById(g.item)).map(g => { const need = Math.max(1, num(g.count, 1)), have = itemCount(S, g.item);
+          return `<span class="${have >= need ? 'ok' : 'no'}">${esc(itemById(g.item).name)} ${have}/${need}</span>`; });
+        if (num(r.gold)) needs.push(`<span class="${S.gold >= num(r.gold) ? 'ok' : 'no'}">${num(r.gold)} gold</span>`);
+        return itemRow({ ...it, name: it.name + (n > 1 ? ' ×' + n : '') }, `<button class="btn small${ok ? ' gold' : ''}" data-val="craft:${esc(r.id)}" ${ok ? '' : 'disabled'}>Craft</button>`, needs.join(' · ') || 'No ingredients');
+      }).join('') || '<p class="muted">No recipes yet.</p>';
+    } else body = listingRows(G.workshop.listings);
+    const v = await sheet({ title: `${G.workshop.name} · ${S.gold} gold`, html: `${screenMedia(G.workshop.media, 'smedia')}
+      <div class="chips bpcats">${[['craft', 'Craft'], ['buy', 'Buy materials']].map(([k, l]) => `<button class="chip" data-val="tab:${k}" aria-pressed="${k === tab}">${l}</button>`).join('')}</div>
+      <div class="ilist">${body}</div>`, buttons: [{ label: 'Leave', value: null }] });
+    if (!v) return;
+    const [k, id] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
+    if (k === 'tab') tab = id;
+    else if (k === 'buy') await buyListing(G.workshop.listings, id);
+    else if (k === 'craft') {
+      const r = G.workshop.recipes.find(x => x.id === id), it = r && itemById(r.item);
+      if (!it || !recipeOk(r)) continue;
+      for (const g of r.ingredients) takeItem(S, g.item, Math.max(1, num(g.count, 1)));
+      S.gold -= num(r.gold); giveItem(S, it.id, Math.max(1, num(r.count, 1)));
+      toast(`Crafted ${it.name}${num(r.count, 1) > 1 ? ' ×' + num(r.count, 1) : ''}`); await saveRun(); renderPlay();
+    }
+  }
 }
 function enemyMediaIds(e) {
   const out = new Set();
@@ -2131,7 +2428,7 @@ app.addEventListener('click', async e => {
     case 'play': return openPlay(id);
     case 'more': return moreMenu(id);
     // editor
-    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; mSel = null; window.scrollTo(0, 0); return renderEditor();
+    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; editItem = null; mSel = null; window.scrollTo(0, 0); return renderEditor();
     case 'playThis': await flushSave(); return openPlay(G.id);
     case 'addTo': getPath(G, path).push(tpl(b.dataset.tpl)); scheduleSave(); return rerender();
     case 'delAt': {
@@ -2196,6 +2493,15 @@ app.addEventListener('click', async e => {
       G.enemies = G.enemies.filter(x => x.id !== e.id); editEnemy = null; scheduleSave(); return rerender();
     }
     case 'testBattle': return testBattle(id);
+    case 'newItem': { const it = normItem({ id: uid(), name: `New ${catName(b.dataset.cat).toLowerCase().replace(/s$/, '')}`, cat: b.dataset.cat }); G.items.push(it); editItem = it.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'openItem': editTab = 'items'; editItem = id; window.scrollTo(0, 0); return rerender();
+    case 'closeItem': editItem = null; window.scrollTo(0, 0); return rerender();
+    case 'dupItem': { const it = reId(clone(itemById(editItem))); it.name += ' copy'; G.items.push(it); editItem = it.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'delItem': {
+      const it = itemById(editItem);
+      if (!(await ask(`Delete "${it.name}"?`, 'Shops, recipes, drops and effects using it will skip it.', 'Delete', 'danger'))) return;
+      G.items = G.items.filter(x => x.id !== it.id); editItem = null; scheduleSave(); return rerender();
+    }
     case 'toggleTag': { const arr = getPath(G, path); const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); else arr.push(id); scheduleSave(); return rerender(); }
     case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
     case 'btoggle': { battleUiHidden = !battleUiHidden; const sc = document.getElementById('bscreen'); if (sc) sc.classList.toggle('hideui', battleUiHidden); return; }
@@ -2208,7 +2514,9 @@ app.addEventListener('click', async e => {
     case 'goTown': return guarded(goTown);
     case 'leaveTown': return guarded(async () => { await passHours(1); await arriveHome(); });
     case 'rest': return guarded(rest);
-    case 'backpack': return backpack();
+    case 'backpack': return guarded(backpack);
+    case 'shop': return guarded(shopScreen);
+    case 'workshop': return guarded(workshopScreen);
     case 'handbook': return handbook();
     case 'sleep': return guarded(() => sleep(false));
     case 'pause': return pause();
