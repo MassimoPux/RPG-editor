@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-12 · 28';
+const APP_VERSION = '2026-12-12 · 29';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -139,6 +139,7 @@ function normalise(g) {
 const grp = () => ({ mode: 'all', list: [] });
 const CONDS = {
   stat:   { label: 'Stat',          d: () => ({ stat: 's1', op: '<=', value: 50 }) },
+  statPct: { label: 'Stat (% of max)', d: () => ({ stat: 's1', op: '<=', value: 50 }) },
   factor: { get label() { return G.terms.factor; }, d: () => ({ factor: G.factors[0]?.id || '', op: '>=', value: 1 }) },
   gold:   { label: 'Gold',          d: () => ({ op: '>=', value: 10 }) },
   exp:    { label: 'Experience',    d: () => ({ op: '>=', value: 10 }) },
@@ -325,10 +326,13 @@ setInterval(() => {
   const now = snapOf(st), was = watchSnap; watchSnap = now;
   const note = bubbleNote ? ` (${bubbleNote})` : '';
   if (now.s1 < was.s1) { bubble(`−${was.s1 - now.s1} ${G.stats.s1.name}${note}`, 's1'); bubbleNote = ''; }
+  if (now.s1 > was.s1) bubble(`+${now.s1 - was.s1} ${G.stats.s1.name}`, 'good');
   if (now.s2 > was.s2) { bubble(`+${now.s2 - was.s2} ${G.stats.s2.name}${note}`, 's2'); bubbleNote = ''; }
+  if (now.s2 < was.s2) bubble(`−${was.s2 - now.s2} ${G.stats.s2.name}`, 'good');
   for (const f of G.factors) {
     const d = num(now.f[f.id]) - num(was.f[f.id]);
-    if (d) bubble(`${d > 0 ? '+' : '−'}${Math.abs(d)} ${f.name}`, 'fac');
+    if (d > 0) bubble(`+${d} ${f.name}`, 'fac');
+    if (d < 0) bubble(`−${-d} ${f.name}`, 'good');
   }
 }, 120);
 function toast(msg, ms = 2600) {
@@ -750,6 +754,7 @@ function cmp(a, op, b) {
 function condTrue(c, st) {
   switch (c.type) {
     case 'stat': return cmp(num(st[c.stat]), c.op, num(c.value));
+    case 'statPct': { const mx = Math.max(1, num((G.stats[c.stat] || {}).max, 100)); return cmp(num(st[c.stat]) / mx * 100, c.op, num(c.value)); }
     case 'factor': return cmp(num(st.factors[c.factor]), c.op, num(c.value));
     case 'gold': return cmp(num(st.gold), c.op, num(c.value));
     case 'exp': return cmp(num(st.exp), c.op, num(c.value));
@@ -1093,6 +1098,7 @@ function condsUI(path, title) {
     const p = `${path}.list.${i}`;
     let fields = '';
     if (c.type === 'stat') fields = SEL(null, p + '.stat', statOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
+    else if (c.type === 'statPct') fields = SEL(null, p + '.stat', statOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 }) + '<span class="unit">% of max</span>';
     else if (c.type === 'factor') fields = SEL(null, p + '.factor', factorOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.is', [['set', 'is on'], ['unset', 'is off']]);
     else if (c.type === 'hasItem') fields = SEL(null, p + '.item', itemOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
