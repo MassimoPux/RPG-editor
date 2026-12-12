@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-11 · 24';
+const APP_VERSION = '2026-12-12 · 25';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -610,6 +610,14 @@ function startVideoSound(v) {
   v.muted = false;
   const p = v.play();
   if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); backupVideoSound(v, id); });
+}
+// Pause a video and its sound (for while a cutscene covers it), and bring it back afterwards.
+function quietVideo(v) { try { v.pause(); } catch (e) {} if (v._snd) { try { v._snd.stop(); } catch (e) {} v._snd = null; } }
+function resumeVideo(v) {
+  const id = v.dataset.mid, m = MEDIA.get(id), wantSound = m && m.kind === 'video' && m.sound !== false;
+  const p = v.play();
+  if (p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); if (wantSound) backupVideoSound(v, id); });
+  if (wantSound && v.muted) backupVideoSound(v, id);
 }
 function stopVideo(v) { try { v.pause(); } catch (e) {} if (v._snd) { try { v._snd.stop(); } catch (e) {} v._snd = null; } }
 new MutationObserver(list => {
@@ -1989,7 +1997,7 @@ function runBattle(enemyId, st, opts = {}) {
     app.querySelector('#bhp').style.width = pct + '%';
     app.querySelector('#bhpt').textContent = `${Math.max(0, B.hp)}/${num(e.hp, 1)} HP`;
     app.querySelector('#bphase').textContent = e.phases.length > 1 ? phase().name : '';
-    const m = B.flash || B.phaseMedia || B.baseMedia;
+    const m = B.blank ? '' : B.flash || B.phaseMedia || B.baseMedia;
     if (m !== B.shown) { B.shown = m; stage.querySelectorAll('video').forEach(v => v.pause()); stage.innerHTML = screenMedia(m, 'fmedia') || `<div class="fmedia none">⚔</div>`; }
   }
   const say = text => new Promise(res => {
@@ -1997,16 +2005,24 @@ function runBattle(enemyId, st, opts = {}) {
     msgEl.textContent = text; B.onNext = () => { msgEl.classList.remove('wait'); res(); };
   });
   const chooseAct = () => new Promise(res => { acts.hidden = false; msgEl.classList.remove('wait'); msgEl.textContent = `What will you do?`; B.onAct = res; });
-  const play = async id => { if (id && findCs(id)) { await playCutscene(id, st); refresh(); } };
+  // Cutscenes and dialogue during a battle pause the battle video (and its sound) and resume it after.
+  const hush = on => stage.querySelectorAll('video').forEach(v => (on ? quietVideo(v) : resumeVideo(v)));
+  const play = async id => { if (id && findCs(id)) { hush(true); await playCutscene(id, st); hush(false); refresh(); } };
   const sound = (v, chance) => playSound(v, chance);
   async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
-  async function dialogue(steps) { if (steps && steps.length) { await playCutscene({ steps }, st, { startMedia: B.shown }); refresh(); } }
+  async function dialogue(steps) { if (steps && steps.length) { hush(true); await playCutscene({ steps }, st, { startMedia: B.shown }); hush(false); refresh(); } }
 
+  // A phase's opening cutscene plays on its own: the old video is removed first, and the new phase's
+  // image/video only appears once the cutscene is over and the phase actually begins.
   async function enterPhase(i, first) {
-    B.pi = i; B.phaseMedia = pickFrom(phase().media); refresh();
+    B.pi = i;
     const ph = phase();
+    if (findCs(ph.introCutscene)) {
+      B.blank = true; refresh();
+      await playCutscene(ph.introCutscene, st);
+    }
+    B.blank = false; B.phaseMedia = pickFrom(ph.media); refresh();
     if (!first && !findCs(ph.introCutscene)) await say(`${e.name} changes… (${ph.name})`);
-    await play(ph.introCutscene);
   }
   const phaseIndex = id => e.phases.findIndex(p => p.id === id);
   async function win() {
@@ -2141,8 +2157,8 @@ function runBattle(enemyId, st, opts = {}) {
 
   return (async () => {
     try {
+      if (findCs(e.introCutscene)) { B.blank = true; refresh(); await playCutscene(e.introCutscene, st); }
       refresh();
-      await play(e.introCutscene);
       await enterPhase(0, true);
       await say(`${B.boss ? 'Boss battle! ' : ''}${e.name} appears!`);
       let r = await settle(); if (r) return r;
