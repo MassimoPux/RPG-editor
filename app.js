@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-12 · 25';
+const APP_VERSION = '2026-12-12 · 26';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -126,6 +126,7 @@ function normalise(g) {
   g.battle.hitSounds = (g.battle.hitSounds || []).map(x => (typeof x === 'string' ? { sound: x, chance: 100 } : x));
   g.wilds.forEach(w => { w.encounters = w.encounters || []; w.boss = Object.assign({ enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }, w.boss); });
   g.enemies.forEach(normEnemy);
+  if (!Array.isArray(g.attackTemplates)) g.attackTemplates = starterTemplates(g);
   g.items.forEach(normItem);
   g.player.startItems = g.player.startItems || [];
   g.shop.listings = g.shop.listings || []; g.workshop.listings = g.workshop.listings || []; g.workshop.recipes = g.workshop.recipes || [];
@@ -246,6 +247,25 @@ function inActiveTime(e, hour) {
 }
 const activeLabel = e => (String(e.active || '').trim() ? e.active
   : e.activeFrom !== '' && e.activeTo !== '' && e.activeFrom != null && e.activeTo != null ? `${fmtHour(e.activeFrom)} – ${fmtHour(e.activeTo)}` : 'Any time');
+// ---- Attack templates (per game) ----
+// Starter templates are added once to every game; after that the list is the user's to edit.
+function starterTemplates(g) {
+  const f0 = g.factors[0] ? [g.factors[0].id] : [];
+  const C = (type, extra) => ({ mode: 'all', list: [{ type, ...extra }] });
+  const atk = (name, o) => Object.assign({ id: uid(), name, type: '1', power: 10, factors: [], weight: 1, conds: grp(), text: '', media: '', sound: '', effects: [], steps: [], cutscene: '', extraHits: [] }, o);
+  const mk = (name, desc, o) => ({ id: uid(), name, desc, starter: true, attack: atk(name, o) });
+  return [
+    mk('Quick strike', 'Weak but common type 1 hit.', { power: 6, weight: 2, text: '{enemy} lashes out quickly!' }),
+    mk('Heavy blow', 'Big, rarer type 1 hit.', { power: 18, weight: 0.6, text: '{enemy} winds up a heavy blow!' }),
+    mk('Desperate strike', 'Only used when the enemy is below 30% HP.', { power: 22, weight: 2, text: '{enemy} fights desperately!', conds: C('enemyHp', { op: '<=', value: 30 }) }),
+    mk('Draining touch', 'Type 1 hit that heals the enemy a little.', { power: 8, text: '{enemy} drains your strength!', effects: [{ type: 'enemyHp', mode: 'add', value: 6 }] }),
+    mk('Taunt', 'Basic type 2 attack, tagged with the first ' + g.terms.factor.toLowerCase() + '.', { type: '2', power: 8, factors: f0.slice(), text: '{enemy} taunts you.' }),
+    mk('Wearing down', 'Type 2 attack that also raises the tagged ' + g.terms.factor.toLowerCase() + ' by 1.', { type: '2', power: 5, factors: f0.slice(), text: '{enemy} keeps wearing you down…',
+      effects: f0.length ? [{ type: 'factor', factor: f0[0], mode: 'add', value: 1 }] : [] }),
+    mk('Relentless pressure', 'Type 2 attack with a 35% chance to hit twice once ' + g.stats.s2.name + ' is high.', { type: '2', power: 8, factors: f0.slice(), text: '{enemy} presses in.',
+      extraHits: [{ id: uid(), on: 's2', which: 'any', value: Math.round(num(g.stats.s2.max, 100) * 0.7), chance: 35, text: '{enemy} doesn’t let up!', media: '', sound: '', effects: [], steps: [], cutscene: '' }] }),
+  ];
+}
 function normEnemy(e) {
   const d = { name: 'Enemy', description: '', active: '', activeFrom: '', activeTo: '', activeBoost: 3, hp: 50, fleeChance: 50, media: '', hurtMedia: '', introCutscene: '', victoryCutscene: '',
     expMin: 5, expMax: 10, goldMin: 5, goldMax: 10, victoryEffects: [], drops: [], triggers: [], hurtSounds: [], hurtSoundsLater: [], hurtDelay: 0.4,
@@ -1393,6 +1413,10 @@ function tabShop() {
           ${condsUI(p + '.conds', 'Only craftable if')}`, 'item');
       }).join('')}<button class="btn small" style="margin-top:8px" data-act="addTo" data-path="workshop.recipes" data-tpl="recipe">+ Recipe</button>`)}`);
 }
+function tplSummary(a) {
+  const t2 = String(a.type) === '2';
+  return `Type ${t2 ? 2 : 1} · power ${num(a.power)}${a.conds && a.conds.list.length ? ' · has conditions' : ''}${(a.effects || []).length ? ' · ' + a.effects.length + ' effect' + (a.effects.length === 1 ? '' : 's') : ''}${(a.extraHits || []).length ? ' · extra hit' : ''}`;
+}
 function tabBattle() {
   return SECT('b-player', 'Player', 'Weapons and armour come in step 4 and will build on this.',
       F('Base attack damage', 'battle.playerAttack', { num: 1 }) +
@@ -1404,6 +1428,11 @@ function tabBattle() {
       F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
     SECT('b-trophy', G.terms.trophies, 'Earned by beating a boss. Use the condition “' + G.terms.trophies + ' owned” to gate progress.',
       `<div class="grid2">${F('Singular', 'terms.trophy', { rr: 1 })}${F('Plural', 'terms.trophies', { rr: 1 })}</div>`) +
+    SECT('b-tpl', `Attack templates · ${G.attackTemplates.length}`, 'Pick one when adding an attack to an enemy. Save any attack as a template with “☆ Save as template” on it. Editing a template here doesn’t change attacks already made from it.',
+      `${G.attackTemplates.map((t, i) => `<div class="opt"><div class="ctop"><b>${esc(t.name)}</b>${xBtn('attackTemplates', i, `Delete template "${t.name}"?`)}</div>
+        <p class="muted small" style="margin:4px 0 0">${esc(t.desc || tplSummary(t.attack))}</p>
+        ${F('Name', `attackTemplates.${i}.name`, { rr: 1 })}</div>`).join('') || '<p class="muted">No templates.</p>'}
+      ${starterTemplates(G).some(t => !G.attackTemplates.some(x => x.name === t.name)) ? '<button class="btn small" style="margin-top:8px" data-act="restoreTpls">Restore missing starter templates</button>' : ''}`) +
     SECT('b-defeat', 'Defeat screen', 'Shown when a loss becomes a defeat. The player can restart the day or restart from Day 1.',
       `${F('Title', 'battle.defeatTitle')}${mediaBtn('Image / video', 'battle.defeatMedia', 'screen')}`);
 }
@@ -1419,6 +1448,7 @@ function tabEnemies() {
 function attackUI(a, p, arr, i) {
   const t2 = String(a.type) === '2', s1 = G.stats.s1.name, s2 = G.stats.s2.name;
   return SECT('atk-' + a.id, a.name || 'Attack', '', `
+    <div class="row" style="justify-content:flex-end;margin-bottom:6px"><button class="btn small" data-act="saveAtkTpl" data-path="${esc(p)}">☆ Save as template</button></div>
     <div class="ctop"><span class="muted small">${t2 ? 'Raises ' + esc(s2) : 'Lowers ' + esc(s1)} · power ${esc(a.power)}${t2 && a.factors.length ? ' · ' + esc(a.factors.map(id => (G.factors.find(f => f.id === id) || {}).name).filter(Boolean).join(' + ')) : ''}</span>${xBtn(arr, i)}</div>
     <div class="grid2">${F('Name', p + '.name', { rr: 1 })}${SEL('Type', p + '.type', [['1', `Type 1 · lowers ${s1}`], ['2', `Type 2 · raises ${s2}`]])}</div>
     <div class="grid2">${F('Power', p + '.power', { num: 1, rr: 1 })}${F('Likelihood weight', p + '.weight', { num: 1 })}</div>
@@ -1490,7 +1520,7 @@ function phaseUI(e, ep, ph, k) {
     ${SEL('Cutscene when this phase starts', p + '.introCutscene', csOpts())}
     ${SUB('Attacks', `<p class="muted small">Each enemy turn picks one attack at random, using the weights, from those whose conditions are met.</p>
       ${ph.attacks.map((a, i) => attackUI(a, `${p}.attacks.${i}`, `${p}.attacks`, i)).join('')}
-      <button class="btn small" data-act="addTo" data-path="${p}.attacks" data-tpl="attack">+ Attack</button>`)}
+      <button class="btn small" data-act="addAttack" data-path="${p}.attacks">+ Attack</button>`)}
     ${SUB(`When ${s1} hits 0`, `${SEL(null, p + '.s1Zero.action', [['loss', 'The player loses'], ['phase', `Change phase (${s1} set to 1)`]])}
       ${ph.s1Zero.action === 'phase' ? SEL('Go to phase', p + '.s1Zero.to', pOpts) : ''}`)}
     ${SUB(`When ${s2} hits max`, `${SEL(null, p + '.s2Max.action', [['loss', 'The player loses'], ['phase', 'Change phase']])}
@@ -2524,6 +2554,24 @@ app.addEventListener('click', async e => {
       G.enemies = G.enemies.filter(x => x.id !== e.id); editEnemy = null; scheduleSave(); return rerender();
     }
     case 'testBattle': return testBattle(id);
+    case 'addAttack': {
+      const v = await sheet({ title: 'New attack', html: `<button class="mbtn" data-val="__blank"><span class="th ph">＋</span><span><b>Blank attack</b></span></button>
+        <h3 style="margin-top:14px">From a template</h3>${G.attackTemplates.map(t => `<button class="mbtn tplbtn" data-val="${esc(t.id)}"><span class="th ph">☆</span><span><b>${esc(t.name)}</b><br><span class="muted small">${esc(t.desc || tplSummary(t.attack))}</span></span></button>`).join('') || '<p class="muted">No templates yet. Save one with “☆ Save as template” on any attack.</p>'}`,
+        buttons: [{ label: 'Cancel', value: null }] });
+      if (!v) return;
+      const t = G.attackTemplates.find(x => x.id === v);
+      const atk = t ? reId(clone(t.attack)) : attackTpl('New attack');
+      if (t) { atk.factors = (atk.factors || []).filter(fid => G.factors.some(f => f.id === fid)); if (String(atk.type) === '2' && !atk.factors.length && G.factors[0]) atk.factors = [G.factors[0].id]; }
+      getPath(G, path).push(atk); scheduleSave(); toast(t ? `Added “${atk.name}” from template` : 'Added a blank attack'); return rerender();
+    }
+    case 'saveAtkTpl': {
+      const a = getPath(G, path); if (!a) return;
+      const n = await askText('Template name', a.name); if (!n) return;
+      const copy = reId(clone(a)); copy.name = a.name;
+      G.attackTemplates.push({ id: uid(), name: n, desc: '', attack: copy }); scheduleSave();
+      return toast(`Saved “${n}” as a template`);
+    }
+    case 'restoreTpls': { for (const t of starterTemplates(G)) if (!G.attackTemplates.some(x => x.name === t.name)) G.attackTemplates.push(t); scheduleSave(); return rerender(); }
     case 'newItem': { const it = normItem({ id: uid(), name: `New ${catName(b.dataset.cat).toLowerCase().replace(/s$/, '')}`, cat: b.dataset.cat }); G.items.push(it); editItem = it.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
     case 'openItem': editTab = 'items'; editItem = id; window.scrollTo(0, 0); return rerender();
     case 'closeItem': editItem = null; window.scrollTo(0, 0); return rerender();
