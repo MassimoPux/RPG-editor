@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-12 · 27';
+const APP_VERSION = '2026-12-12 · 28';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -302,6 +302,35 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { if 
 // UI primitives
 // =====================================================================
 let toastTimer = null;
+// ---- Change bubbles ----
+// A watcher compares the active run state a few times a second and pops a bubble in the top-right for every
+// drop in Stat 1, rise in Stat 2 and change to a factor — wherever it came from (attacks, effects, items, …).
+let WATCH_ST = null;        // the state being watched: battle/preview state, else the current run
+let bubbleNote = '';        // optional note for the next Stat bubble, e.g. "halved"
+const watchedState = () => (BATTLE && BATTLE.st) || WATCH_ST || S;
+let watchSnap = null, watchObj = null;
+function snapOf(st) { return { s1: num(st.s1), s2: num(st.s2), f: Object.assign({}, st.factors || {}) }; }
+function bubble(text, kind) {
+  let box = document.getElementById('bubbles');
+  if (!box) { box = document.createElement('div'); box.id = 'bubbles'; document.body.appendChild(box); }
+  const b = document.createElement('div'); b.className = 'bub ' + kind; b.textContent = text;
+  box.appendChild(b);
+  setTimeout(() => b.classList.add('out'), 2200);
+  setTimeout(() => b.remove(), 2700);
+}
+setInterval(() => {
+  const st = watchedState();
+  if (!st || !G) { watchObj = null; return; }
+  if (st !== watchObj) { watchObj = st; watchSnap = snapOf(st); return; }   // new run/battle: start fresh
+  const now = snapOf(st), was = watchSnap; watchSnap = now;
+  const note = bubbleNote ? ` (${bubbleNote})` : '';
+  if (now.s1 < was.s1) { bubble(`−${was.s1 - now.s1} ${G.stats.s1.name}${note}`, 's1'); bubbleNote = ''; }
+  if (now.s2 > was.s2) { bubble(`+${now.s2 - was.s2} ${G.stats.s2.name}${note}`, 's2'); bubbleNote = ''; }
+  for (const f of G.factors) {
+    const d = num(now.f[f.id]) - num(was.f[f.id]);
+    if (d) bubble(`${d > 0 ? '+' : '−'}${Math.abs(d)} ${f.name}`, 'fac');
+  }
+}, 120);
 function toast(msg, ms = 2600) {
   document.querySelectorAll('.toast').forEach(t => t.remove());
   clearTimeout(toastTimer);
@@ -1764,7 +1793,9 @@ async function preview(id) {
   const st = existing ? existing : makeRun();
   st.preview = true;
   const before = JSON.stringify({ ...st, dayStart: 0 });
+  WATCH_ST = st;
   await playCutscene(id, st, { preview: true });
+  WATCH_ST = null;
   const changed = before !== JSON.stringify({ ...st, dayStart: 0 });
   toast(changed ? 'Preview ended — its effects were not saved' : 'Preview ended');
 }
@@ -2138,6 +2169,7 @@ function runBattle(enemyId, st, opts = {}) {
     return Math.max(0, Math.round(amt));
   }
   function applyHit(a, amt) {
+    if (B.defending && amt > 0) bubbleNote = 'halved';
     if (String(a.type) === '2') st.s2 = clamp(st.s2 + amt, 0, max2); else st.s1 = clamp(st.s1 - amt, 0, max1);
   }
   function extraHitRule(a) {
@@ -2165,7 +2197,7 @@ function runBattle(enemyId, st, opts = {}) {
     let amt = hitAmount(a);
     applyHit(a, amt);
     B.flash = pickFrom(a.media) || ''; refresh(); sound(a.sound, a.soundChance);
-    await say(`${fillText(a.text || `{enemy} uses ${a.name}!`, st)}  (${t2 ? '+' : '−'}${amt} ${statName}${B.defending ? ', halved' : ''})`);
+    await say(fillText(a.text || `{enemy} uses ${a.name}!`, st));
     await effects(a.effects);
     await dialogue(a.steps);
     await play(a.cutscene);
@@ -2175,7 +2207,7 @@ function runBattle(enemyId, st, opts = {}) {
         amt = hitAmount(a);
         applyHit(a, amt);
         B.flash = pickFrom(x.media) || B.flash; refresh(); sound(x.sound, x.soundChance);
-        await say(`${fillText(x.text || '{enemy} strikes again!', st)}  (+${amt} ${statName}${B.defending ? ', halved' : ''})`);
+        await say(fillText(x.text || '{enemy} strikes again!', st));
         await effects(x.effects);
         await dialogue(x.steps);
         await play(x.cutscene);
