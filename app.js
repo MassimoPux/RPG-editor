@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-12 · 26';
+const APP_VERSION = '2026-12-12 · 27';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -2052,7 +2052,7 @@ function runBattle(enemyId, st, opts = {}) {
       await playCutscene(ph.introCutscene, st);
     }
     B.blank = false; B.phaseMedia = pickFrom(ph.media); refresh();
-    if (!first && !findCs(ph.introCutscene)) await say(`${e.name} changes… (${ph.name})`);
+    // No automatic message: phase changes are seamless unless the phase has its own opening cutscene.
   }
   const phaseIndex = id => e.phases.findIndex(p => p.id === id);
   async function win() {
