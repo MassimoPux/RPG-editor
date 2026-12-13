@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-12 · 29';
+const APP_VERSION = '2026-12-13 · 30';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -284,10 +284,10 @@ function normEnemy(e) {
   return e;
 }
 let G = null, S = null;
-let editTab = 'game', editCs = null, editEnemy = null, editItem = null, mediaFolder = '', mSel = null;
+let editCs = null, editEnemy = null, editItem = null, mediaFolder = '', mSel = null;
 let saveTimer = null;
 
-function setStatus(txt, ok) { const el = document.getElementById('status'); if (el) { el.textContent = txt; el.className = 'status' + (ok ? ' ok' : ''); } }
+function setStatus(txt, ok) { const el = document.getElementById('status'); if (el) { el.textContent = ok ? '✓' : txt === 'Saving…' ? '…' : txt; el.title = txt; el.className = 'status' + (ok ? ' ok' : ''); } }
 function scheduleSave() { setStatus('Saving…'); clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 400); }
 async function flushSave() {
   clearTimeout(saveTimer); saveTimer = null;
@@ -1164,9 +1164,9 @@ const datalists = () => `<datalist id="flagList">${collect('flag').map(f => `<op
 async function openEditor(id) {
   const g = await DB.get('games', id); if (!g) return showLauncher();
   G = normalise(g);
-  mediaFolder = ''; mSel = null;
+  mediaFolder = ''; mSel = null; nav = [{ p: 'world' }]; syncNav();
   await loadMedia(G.id);
-  renderEditor();
+  renderEditor(); window.scrollTo(0, 0);
 }
 
 function tabGame() {
@@ -1176,7 +1176,7 @@ function tabGame() {
       ${F('Starting gold', 'player.startGold', { num: 1 })}
       ${SUB('Starting items', `<div class="grid2">${SEL('Starting weapon', 'player.startWeapon', itemOpts('weapons', '— none —'))}${SEL('Starting armour', 'player.startArmour', itemOpts('armour', '— none —'))}</div>
         ${stacksUI('player.startItems', 'Also in the backpack')}`)}
-      ${SEL('Opening cutscene (plays when a new run starts)', 'openingCutscene', csOpts())}`) +
+      ${csSel('Opening cutscene (plays when a new run starts)', 'openingCutscene')}`) +
     SECT('game-next', 'Coming next', '', `<p class="muted" style="margin:0">The skill tree comes in step 5.</p>`);
 }
 function tabStats() {
@@ -1498,7 +1498,7 @@ function attackUI(a, p, arr, i) {
     ${condsUI(p + '.conds', 'Only used if')}
     ${effectsUI(p + '.effects', 'Extra effects when it hits')}
     ${inlineDialogueUI('atkdlg-' + a.id, p + '.steps', a.steps, 'Lines and choices shown right after this attack hits, over the battle image. Choices can apply effects, branch, or check stats and ' + G.terms.factors.toLowerCase() + '.')}
-    ${SEL('Cutscene after it hits', p + '.cutscene', csOpts())}`, 'item');
+    ${csSel('Cutscene after it hits', p + '.cutscene')}`, 'item');
 }
 // A sound picker plus its % chance of playing.
 function soundField(label, path, chancePath) {
@@ -1542,7 +1542,7 @@ function extraHitUI(a, x, p, arr, k) {
     <div class="grid2">${mediaBtn('Image / video', p + '.media', 'screen')}${soundField('Sound', p + '.sound', p + '.soundChance')}</div>
     ${effectsUI(p + '.effects', 'Extra effects on the second hit')}
     ${inlineDialogueUI('xdlg-' + x.id, p + '.steps', x.steps || (x.steps = []), 'Lines and choices shown right after the second hit.')}
-    ${SEL('Cutscene after the second hit', p + '.cutscene', csOpts())}</div>`;
+    ${csSel('Cutscene after the second hit', p + '.cutscene')}</div>`;
 }
 function phaseUI(e, ep, ph, k) {
   const p = `${ep}.phases.${k}`, s1 = G.stats.s1.name, s2 = G.stats.s2.name;
@@ -1552,7 +1552,7 @@ function phaseUI(e, ep, ph, k) {
     ${F('Phase name', p + '.name', { rr: 1 })}
     ${mediaBtn('Enemy image / video in this phase (blank = enemy default)', p + '.media', 'screen')}
     ${isFolderRef(ph.media) ? `<label class="tog"><input type="checkbox" data-path="${esc(p)}.keepPick" data-rr="1" ${ph.keepPick ? '' : 'checked'} data-invert="1"> Pick a new one every turn</label>` : ''}
-    ${SEL('Cutscene when this phase starts', p + '.introCutscene', csOpts())}
+    ${csSel('Cutscene when this phase starts', p + '.introCutscene')}
     ${SUB('Attacks', `<p class="muted small">Each enemy turn picks one attack at random, using the weights, from those whose conditions are met.</p>
       ${ph.attacks.map((a, i) => attackUI(a, `${p}.attacks.${i}`, `${p}.attacks`, i)).join('')}
       <button class="btn small" data-act="addAttack" data-path="${p}.attacks">+ Attack</button>`)}
@@ -1583,7 +1583,7 @@ function enemyDetail() {
         ${soundListUI('Right on the hit', ep + '.hurtSounds', '')}
         ${soundListUI('Shortly after', ep + '.hurtSoundsLater', '')}
         ${(e.hurtSoundsLater || []).some(o => o && o.sound) ? F('“Shortly after” delay (seconds)', ep + '.hurtDelay', { num: 1 }) : ''}`)}
-      ${SEL('Cutscene when the battle starts', ep + '.introCutscene', csOpts())}`)}
+      ${csSel('Cutscene when the battle starts', ep + '.introCutscene')}`)}
     ${SECT('en-phases', 'Phases', 'The battle starts in phase 1. Each phase has its own attacks, image, and rules for when your stats run out.',
       e.phases.map((ph, k) => phaseUI(e, ep, ph, k)).join('') + `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.phases" data-tpl="phase">+ Phase</button>`)}
     ${SECT('en-trig', 'Battle dialogue & triggers', 'Checked after every action. Use them for lines like “You look tired…” when stats or ' + G.terms.factors.toLowerCase() + ' change, or for gimmicks.',
@@ -1593,7 +1593,7 @@ function enemyDetail() {
         ${condsUI(`${ep}.triggers.${i}.conds`, 'When')}
         ${CHK('Only once per battle', `${ep}.triggers.${i}.once`)}
         ${effectsUI(`${ep}.triggers.${i}.effects`, 'Effects')}
-        ${SEL('Cutscene', `${ep}.triggers.${i}.cutscene`, csOpts())}</div>`).join('') +
+        ${csSel('Cutscene', `${ep}.triggers.${i}.cutscene`)}</div>`).join('') +
       `<button class="btn small" style="margin-top:10px" data-act="addTo" data-path="${ep}.triggers" data-tpl="trigger">+ Trigger</button>`)}
     ${SECT('en-rewards', 'Rewards for winning', '', `<div class="grid2">${F('EXP min', ep + '.expMin', { num: 1 })}${F('EXP max', ep + '.expMax', { num: 1 })}${F('Gold min', ep + '.goldMin', { num: 1 })}${F('Gold max', ep + '.goldMax', { num: 1 })}</div>
       ${SUB('Item drops', `<p class="muted small">Each drop rolls its own chance when you win.</p>
@@ -1601,11 +1601,11 @@ function enemyDetail() {
           <div class="grid3">${F('Chance %', `${ep}.drops.${i}.chance`, { num: 1 })}${F('Min', `${ep}.drops.${i}.min`, { num: 1 })}${F('Max', `${ep}.drops.${i}.max`, { num: 1 })}</div></div>`).join('')}
         <button class="btn small" data-act="addTo" data-path="${ep}.drops" data-tpl="drop">+ Drop</button>`)}
       ${effectsUI(ep + '.victoryEffects', 'Extra effects')}
-      ${SEL('Victory cutscene', ep + '.victoryCutscene', csOpts())}`)}
-    ${SECT('en-loss', 'Losing to this enemy', 'Happens when a phase’s rule says “The player loses”.', `${SEL('Loss cutscene', ep + '.loss.cutscene', csOpts())}
+      ${csSel('Victory cutscene', ep + '.victoryCutscene')}`)}
+    ${SECT('en-loss', 'Losing to this enemy', 'Happens when a phase’s rule says “The player loses”.', `${csSel('Loss cutscene', ep + '.loss.cutscene')}
       ${SEL('Does the loss become a defeat?', ep + '.loss.defeat', [['never', 'Never — the player survives'], ['always', 'Always — defeat'], ['conds', 'Only if…']])}
       ${e.loss.defeat === 'conds' ? condsUI(ep + '.loss.defeatConds', 'Defeat if') : ''}
-      ${e.loss.defeat !== 'never' ? SEL('Defeat cutscene', ep + '.loss.defeatCutscene', csOpts()) : ''}
+      ${e.loss.defeat !== 'never' ? csSel('Defeat cutscene', ep + '.loss.defeatCutscene') : ''}
       ${effectsUI(ep + '.loss.effects', 'If they survive, apply')}
       <p class="muted small">A survived loss sends the player home with at least 1 ${esc(G.stats.s1.name)} and below max ${esc(G.stats.s2.name)}.</p>`)}
     <div class="sec row"><button class="btn small" data-act="dupEnemy">Duplicate enemy</button><button class="btn small danger" data-act="delEnemy">Delete enemy</button></div>`;
@@ -1620,7 +1620,7 @@ function tabEvents() {
       return `<div class="item"><div class="ctop"><b>${esc(ev.name)}</b>${xBtn('events', i, `Delete "${ev.name}"?`)}</div>
         ${F('Name', p + '.name', { rr: 1 })}
         ${SEL('Happens when', p + '.where', whereOpts())}
-        ${SEL('Cutscene', p + '.cutscene', csOpts())}
+        ${csSel('Cutscene', p + '.cutscene')}
         <div class="grid2">${wild ? F('Likelihood weight', p + '.weight', { num: 1 }) : F('Chance %', p + '.chance', { num: 1 })}${SEL('Repeats', p + '.repeat', [['always', 'Every time'], ['daily', 'Once per day'], ['once', 'Once per run']])}</div>
         ${condsUI(p + '.conds', 'Only happens if')}
         <div class="row" style="margin-top:10px">${ev.cutscene ? `<button class="btn small" data-act="preview" data-id="${esc(ev.cutscene)}">▶ Test</button><button class="btn small" data-act="openCs" data-id="${esc(ev.cutscene)}">Edit cutscene</button>` : `<button class="btn small gold" data-act="newCsFor" data-i="${i}">+ New cutscene for this</button>`}</div></div>`;
@@ -1639,25 +1639,326 @@ function tabTime() {
     SECT('rest', G.labels.rest, 'Resting at home takes 1 hour.',
       `<div class="grid2">${F(`${G.stats.s1.name} recovered`, 'rest.s1', { num: 1 })}${F(`${G.stats.s2.name} reduced`, 'rest.s2', { num: 1 })}</div>`);
 }
+// =====================================================================
+// EDITOR NAVIGATION
+// Bottom bar: World · Enemies · Items · Scenes · Media · Rules. Pages open on a stack so Back returns
+// exactly where you were (scroll included); cross-links (Edit ›) jump between related things.
+// =====================================================================
+const SECTIONS = [['world', 'World', '🗺'], ['enemies', 'Enemies', '⚔'], ['items', 'Items', '◆'], ['scenes', 'Scenes', '🎬'], ['media', 'Media', '🖼'], ['rules', 'Rules', '⚙']];
+let nav = [{ p: 'world' }];
+const route = () => nav[nav.length - 1];
+function syncNav() { const r = route(); editCs = r.p === 'scene' ? r.id : null; editEnemy = r.p === 'enemy' ? r.id : null; editItem = r.p === 'item' ? r.id : null; mSel = null; }
+function go(r) { route().scroll = window.scrollY; nav.push(r); syncNav(); renderEditor(); window.scrollTo(0, 0); }
+function back() { if (nav.length < 2) return; nav.pop(); syncNav(); renderEditor(); window.scrollTo(0, route().scroll || 0); }
+function openSection(p) { nav = [{ p }]; syncNav(); renderEditor(); window.scrollTo(0, 0); }
+function replaceRoute(r) { nav[nav.length - 1] = r; syncNav(); renderEditor(); window.scrollTo(0, 0); }
+const sectionOf = p => ({ place: 'world', enemy: 'enemies', item: 'items', scene: 'scenes' }[p] || p);
+
+// ---- small building blocks ----
+function subtabs(list) {
+  const r = route(); if (!list.some(([k]) => k === r.sub)) r.sub = list[0][0];
+  return `<div class="subtabs">${list.map(([k, l]) => `<button class="subtab" aria-pressed="${k === r.sub}" data-act="sub" data-sub="${k}">${esc(l)}</button>`).join('')}</div>`;
+}
+const navCard = (thumb, title, sub, attrs) => `<button class="navcard" ${attrs}>${thumb}<span class="grow"><b>${esc(title)}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</span><span class="chev">›</span></button>`;
+const goAttrs = (p, id, sub) => `data-act="go" data-p="${p}"${id !== undefined ? ` data-id="${esc(id)}"` : ''}${sub ? ` data-sub="${sub}"` : ''}`;
+// Cutscene picker with a shortcut to edit the chosen one, or make a new one right here.
+function csSel(label, path) {
+  const v = getPath(G, path);
+  const btn = v && findCs(v) ? `<button class="btn small" ${goAttrs('scene', v)}>Edit ›</button>` : `<button class="btn small" data-act="newCsAt" data-path="${esc(path)}">+ New</button>`;
+  return `<div class="f"><span class="fl">${esc(label)}</span><div class="ctop">${SEL(null, path, csOpts())}${btn}</div></div>`;
+}
+const enemyLink = id => (enemyById(id) ? `<button class="btn small" ${goAttrs('enemy', id)}>Edit ›</button>` : '');
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const eventsAt = where => G.events.filter(e => e.where === where);
+const placeName = w => (w === 'home' ? G.home.name : w === 'town' ? G.town.name : w === 'sleep' ? 'Going to sleep' : w === 'morning' ? 'Start of each day' : String(w).startsWith('wild:') ? ((G.wilds.find(x => 'wild:' + x.id === w) || {}).name || '?') : w);
+
+// ---- events, shown inside the place they happen ----
+function eventsUI(wheres, intro) {
+  const list = G.events.map((ev, i) => [ev, i]).filter(([ev]) => wheres.some(([w]) => w === ev.where));
+  return `<div class="sec"><p class="muted" style="margin:0 0 4px">${intro}</p>
+    ${list.map(([ev, i]) => {
+      const p = `events.${i}`, wild = String(ev.where).startsWith('wild:');
+      return SECT('ev-' + ev.id, ev.name, '', `<div class="ctop"><span class="muted small">${wild ? 'weight ' + num(ev.weight, 1) : num(ev.chance) + '% chance'} · ${{ always: 'every time', daily: 'once per day', once: 'once per run' }[ev.repeat] || ''}</span>${xBtn('events', i, `Delete "${ev.name}"?`)}</div>
+        ${F('Name', p + '.name', { rr: 1 })}
+        ${wheres.length > 1 ? SEL('Happens', p + '.where', wheres) : ''}
+        ${csSel('Cutscene', p + '.cutscene')}
+        <div class="grid2">${wild ? F('Likelihood weight', p + '.weight', { num: 1 }) : F('Chance %', p + '.chance', { num: 1 })}${SEL('Repeats', p + '.repeat', [['always', 'Every time'], ['daily', 'Once per day'], ['once', 'Once per run']])}</div>
+        ${condsUI(p + '.conds', 'Only happens if')}
+        ${ev.cutscene && findCs(ev.cutscene) ? `<div class="row" style="margin-top:10px"><button class="btn small" data-act="preview" data-id="${esc(ev.cutscene)}">▶ Test</button></div>` : ''}`, 'item');
+    }).join('') || '<p class="muted small">No events here yet.</p>'}
+    <div class="row" style="margin-top:10px">${wheres.map(([w, l]) => `<button class="btn small gold" data-act="addEvent" data-where="${esc(w)}">+ Event${wheres.length > 1 ? ' · ' + esc(l) : ''}</button>`).join('')}</div></div>`;
+}
+
+// ---- WORLD ----
+function pageWorld() {
+  const ev = w => plural(eventsAt(w).length, 'event');
+  return `<div class="sec"><h3>Places</h3><div class="cards2">
+      ${navCard(refThumb(G.home.media, '<span class="th ph">🏠</span>'), G.home.name, `Home · ${ev('home')}`, goAttrs('place', 'home'))}
+      ${navCard(refThumb(G.town.media, '<span class="th ph">🏘</span>'), G.town.name, `Town · ${esc(G.shop.name)}, ${esc(G.workshop.name)} · ${ev('town')}`, goAttrs('place', 'town'))}
+      ${navCard('<span class="th ph">🌙</span>', 'Day & night', `${fmtHour(G.time.dayStart)}–${fmtHour(G.time.dayEnd)} · rest · ${plural(eventsAt('sleep').length + eventsAt('morning').length, 'event')}`, goAttrs('place', 'day'))}
+    </div></div>
+    <div class="sec"><h3>Wild locations</h3><div class="cards2">
+      ${G.wilds.map(w => navCard(refThumb(stablePick(w.media), '<span class="th ph">⛰</span>'), w.name,
+        `${plural((w.encounters || []).length, 'enemy').replace('enemys', 'enemies')}${w.boss && enemyById(w.boss.enemy) ? ' · boss' : ''} · ${ev('wild:' + w.id)} · ${w.owned ? 'open' : 'locked, ' + num(w.price) + ' gold'}`, goAttrs('place', w.id))).join('')}
+      <button class="btn" data-act="newWild">+ Wild location</button></div></div>`;
+}
+function pagePlace(id) {
+  const L = G.labels;
+  if (id === 'home') return subtabs([['setup', 'Setup'], ['events', 'Events']]) + (route().sub === 'events'
+    ? eventsUI([['home', 'Returning home']], `Events that can happen when the player returns home (after exploring, the town, or resting). Each rolls its chance.`)
+    : SECT('home-setup', 'Home', 'Where every day starts and ends.', `${F('Name', 'home.name', { rr: 1 })}${F('Description', 'home.description', { area: 1 })}${mediaBtn('Home screen image / video', 'home.media', 'screen')}`) +
+      SECT('home-screens', 'Screens opened from home', 'Menu names are in Rules → Names.', `${mediaBtn(L.explore + ' screen', 'screens.explore', 'screen')}${mediaBtn(L.backpack, 'screens.backpack', 'screen')}${mediaBtn(L.handbook, 'screens.handbook', 'screen')}`));
+  if (id === 'town') {
+    const sub = subtabs([['setup', 'Setup'], ['shop', G.shop.name || 'Shop'], ['workshop', G.workshop.name || 'Workshop'], ['events', 'Events']]);
+    const r = route().sub, W = G.workshop;
+    if (r === 'shop') return sub + SECT('shop', G.shop.name || 'Shop', 'Players buy and sell items here. Wild locations that aren’t open from the start are also sold here, at the price set on each location.',
+      `<div class="grid2">${F('Name', 'shop.name', { rr: 1 })}${F('Sell-back rate %', 'shop.sellRate', { num: 1, rr: 1 })}</div>${mediaBtn('Image / video', 'shop.media', 'screen')}`) +
+      SECT('shop-list', `For sale · ${G.shop.listings.length}`, '', listingsUI('shop.listings'));
+    if (r === 'workshop') return sub + SECT('workshop', W.name || 'Workshop', 'Players buy materials and craft items here.', `${F('Name', 'workshop.name', { rr: 1 })}${mediaBtn('Image / video', 'workshop.media', 'screen')}`) +
+      SECT('ws-list', `Materials for sale · ${W.listings.length}`, '', listingsUI('workshop.listings')) +
+      SECT('ws-rec', `Recipes · ${W.recipes.length}`, '', `${W.recipes.map((rc, i) => {
+        const p = `workshop.recipes.${i}`, it = itemById(rc.item);
+        return SECT('rec-' + rc.id, `Makes: ${it ? it.name : '?'}${num(rc.count, 1) > 1 ? ' ×' + num(rc.count, 1) : ''}`, '', `
+          <div class="ctop">${SEL(null, p + '.item', itemOpts())}${xBtn('workshop.recipes', i)}</div>
+          <div class="grid2">${F('How many it makes', p + '.count', { num: 1, rr: 1 })}${F('Gold cost', p + '.gold', { num: 1 })}</div>
+          ${stacksUI(p + '.ingredients', 'Ingredients', '+ Ingredient')}${condsUI(p + '.conds', 'Only craftable if')}`, 'item');
+      }).join('')}<button class="btn small" style="margin-top:8px" data-act="addTo" data-path="workshop.recipes" data-tpl="recipe">+ Recipe</button>`);
+    if (r === 'events') return sub + eventsUI([['town', 'Arriving in town']], `Events that can happen when the player arrives in ${esc(G.town.name)}. Each rolls its chance.`);
+    return sub + SECT('town-setup', G.town.name, '', `${F('Name', 'town.name', { rr: 1 })}${F('Description', 'town.description', { area: 1 })}${mediaBtn('Town screen image / video', 'town.media', 'screen')}`) +
+      SECT('town-reduce', `${G.terms.factor} reduction`, `Players pay gold to lower a ${G.terms.factor.toLowerCase()} by 1. Takes no time.`,
+        `${CHK('Offer this in town', 'town.reduce.enabled')}${G.town.reduce.enabled ? `<div class="grid2">${F('Name in town', 'town.reduce.name')}${F('Gold per point', 'town.reduce.price', { num: 1 })}</div>` : ''}`);
+  }
+  if (id === 'day') {
+    const sub = subtabs([['clock', 'Clock & rest'], ['events', 'Events']]);
+    if (route().sub === 'events') return sub + eventsUI([['morning', 'Start of each day'], ['sleep', 'Going to sleep']], 'Events at the start of each day (after the “Day N” screen) or when the player goes to sleep. Each rolls its chance.');
+    return sub + tabTime() + SECT('newday', 'New day screen', 'Shown behind “Day N” each morning.', mediaBtn('Image / video', 'screens.newDay', 'screen'));
+  }
+  const i = G.wilds.findIndex(w => w.id === id);
+  if (i < 0) { nav.pop(); return pageWorld(); }
+  const w = G.wilds[i], p = `wilds.${i}`;
+  const sub = subtabs([['setup', 'Setup'], ['enemies', `Enemies · ${(w.encounters || []).length}`], ['events', `Events · ${eventsAt('wild:' + w.id).length}`]]);
+  if (route().sub === 'enemies') return sub + SECT('w-enc', 'Enemies found here', 'Exploring picks one enemy or event at random, using these weights together with this place’s events.',
+      `${w.encounters.map((en, k) => `<div class="opt"><div class="ctop">${SEL(null, `${p}.encounters.${k}.enemy`, enemyOpts())}${enemyLink(en.enemy)}${xBtn(`${p}.encounters`, k)}</div>
+        ${F('Likelihood weight', `${p}.encounters.${k}.weight`, { num: 1 })}${condsUI(`${p}.encounters.${k}.conds`, 'Only appears if')}</div>`).join('')}
+      <div class="row" style="margin-top:8px"><button class="btn small gold" data-act="addTo" data-path="${p}.encounters" data-tpl="encounter">+ Enemy</button><button class="btn small" data-act="newEnemyAt" data-path="${p}.encounters">+ Brand-new enemy</button></div>`) +
+    SECT('w-boss', 'Boss', '', `<div class="f"><span class="fl">Boss enemy</span><div class="ctop">${SEL(null, `${p}.boss.enemy`, [['', '— none —'], ...enemyOpts()])}${enemyLink(w.boss.enemy)}</div></div>
+      ${w.boss.enemy ? `${F('Chance to be offered each time you explore (%)', `${p}.boss.chance`, { num: 1 })}
+        ${F('Offer text', `${p}.boss.prompt`, { area: 1, rows: 2, ph: 'You sense a powerful presence. Face it?' })}
+        ${CHK('Can be fought again after being beaten', `${p}.boss.repeat`)}${condsUI(`${p}.boss.conds`, 'Only offered if')}
+        <p class="muted small">Beating a boss gives one ${esc(G.terms.trophy.toLowerCase())}.</p>` : ''}`);
+  if (route().sub === 'events') return sub + eventsUI([['wild:' + w.id, 'Exploring']], `Events that can happen while exploring ${esc(w.name)}. They share the random pick with this place’s enemies, by weight.`);
+  return sub + SECT('w-setup', w.name, '', `${F('Name', `${p}.name`, { rr: 1 })}${F('Description', `${p}.description`, { area: 1 })}${mediaBtn('Image / video', `${p}.media`, 'screen')}
+      ${CHK('Open from the start', `${p}.owned`)}${w.owned ? '' : F(`Price in ${G.shop.name} (gold)`, `${p}.price`, { num: 1, rr: 1 })}`) +
+    `<div class="sec row"><button class="btn small danger" data-act="delWild" data-id="${esc(w.id)}">Delete ${esc(w.name)}</button></div>`;
+}
+
+// ---- ENEMIES ----
+function pageEnemies() {
+  return `<div class="sec"><div class="cards2">${G.enemies.map(e => navCard(refThumb(e.media, '<span class="th ph">⚔</span>'), e.name,
+      `${esc(e.hp)} HP · ${plural(e.phases.length, 'phase')} · ${G.wilds.filter(w => (w.encounters || []).some(x => x.enemy === e.id) || (w.boss && w.boss.enemy === e.id)).map(w => esc(w.name)).join(', ') || 'not placed yet'}`, goAttrs('enemy', e.id))).join('') || '<p class="muted">No enemies yet.</p>'}
+    <button class="btn gold" data-act="newEnemy">+ New enemy</button></div></div>`;
+}
+function pageEnemy() {
+  const ei = G.enemies.findIndex(e => e.id === editEnemy);
+  if (ei < 0) { nav.pop(); syncNav(); return pageEnemies(); }
+  const e = G.enemies[ei], ep = `enemies.${ei}`;
+  const where = G.wilds.filter(w => (w.encounters || []).some(x => x.enemy === e.id) || (w.boss && w.boss.enemy === e.id));
+  const tools = `<div class="toolrow"><button class="btn small gold" data-act="testBattle" data-id="${esc(e.id)}">⚔ Test battle</button><button class="btn small" data-act="dupEnemy">Duplicate</button><button class="btn small danger" data-act="delEnemy">Delete</button></div>`;
+  const sub = subtabs([['basics', 'Basics'], ['phases', `Phases · ${e.phases.length}`], ['dialogue', `Dialogue · ${e.triggers.length}`], ['rewards', 'Rewards'], ['losing', 'Losing']]);
+  const r = route().sub;
+  let body = '';
+  if (r === 'phases') body = `<div class="sec"><p class="muted" style="margin:0">The battle starts in phase 1. Each phase has its own attacks, image, and rules for when your stats run out.</p></div>` +
+    e.phases.map((ph, k) => `<div class="pw">${phaseUI(e, ep, ph, k)}</div>`).join('') + `<div class="sec"><button class="btn small" data-act="addTo" data-path="${ep}.phases" data-tpl="phase">+ Phase</button></div>`;
+  else if (r === 'dialogue') body = `<div class="sec"><p class="muted" style="margin:0 0 6px">Lines and triggers checked after every action, e.g. “You look tired…” when stats or ${esc(G.terms.factors.toLowerCase())} change, or gimmicks.</p>
+      ${e.triggers.map((t, i) => SECT('trg-' + t.id, t.name, '', `<div class="ctop"><span class="muted small">${t.once ? 'once per battle' : 'every time'}</span>${xBtn(ep + '.triggers', i)}</div>
+        ${F('Name (for you)', `${ep}.triggers.${i}.name`, { rr: 1 })}
+        ${F('Line shown in battle', `${ep}.triggers.${i}.text`, { area: 1, rows: 2, ph: '{enemy}: You look tired…' })}
+        ${condsUI(`${ep}.triggers.${i}.conds`, 'When')}${CHK('Only once per battle', `${ep}.triggers.${i}.once`)}
+        ${effectsUI(`${ep}.triggers.${i}.effects`, 'Effects')}${csSel('Cutscene', `${ep}.triggers.${i}.cutscene`)}`, 'item')).join('')}
+      <button class="btn small gold" style="margin-top:10px" data-act="addTo" data-path="${ep}.triggers" data-tpl="trigger">+ Trigger</button></div>`;
+  else if (r === 'rewards') body = SECT('en-rewards', 'Rewards for winning', '', `<div class="grid2">${F('EXP min', ep + '.expMin', { num: 1 })}${F('EXP max', ep + '.expMax', { num: 1 })}${F('Gold min', ep + '.goldMin', { num: 1 })}${F('Gold max', ep + '.goldMax', { num: 1 })}</div>
+      ${SUB('Item drops', `<p class="muted small">Each drop rolls its own chance when you win.</p>
+        ${e.drops.map((d, i) => `<div class="opt"><div class="ctop">${SEL(null, `${ep}.drops.${i}.item`, itemOpts())}${xBtn(ep + '.drops', i)}</div>
+          <div class="grid3">${F('Chance %', `${ep}.drops.${i}.chance`, { num: 1 })}${F('Min', `${ep}.drops.${i}.min`, { num: 1 })}${F('Max', `${ep}.drops.${i}.max`, { num: 1 })}</div></div>`).join('')}
+        <button class="btn small" data-act="addTo" data-path="${ep}.drops" data-tpl="drop">+ Drop</button>`)}
+      ${effectsUI(ep + '.victoryEffects', 'Extra effects')}${csSel('Victory cutscene', ep + '.victoryCutscene')}`);
+  else if (r === 'losing') body = SECT('en-loss', 'Losing to this enemy', 'Happens when a phase’s rule says “The player loses”.', `${csSel('Loss cutscene', ep + '.loss.cutscene')}
+      ${SEL('Does the loss become a defeat?', ep + '.loss.defeat', [['never', 'Never — the player survives'], ['always', 'Always — defeat'], ['conds', 'Only if…']])}
+      ${e.loss.defeat === 'conds' ? condsUI(ep + '.loss.defeatConds', 'Defeat if') : ''}
+      ${e.loss.defeat !== 'never' ? csSel('Defeat cutscene', ep + '.loss.defeatCutscene') : ''}
+      ${effectsUI(ep + '.loss.effects', 'If they survive, apply')}
+      <p class="muted small">A survived loss sends the player home with at least 1 ${esc(G.stats.s1.name)} and below max ${esc(G.stats.s2.name)}.</p>`);
+  else body = SECT('en-basic', 'Basics', '', `${F('Name', ep + '.name', { rr: 1 })}${F('Description (shown in the handbook)', ep + '.description', { area: 1 })}
+      <div class="grid2">${F('HP', ep + '.hp', { num: 1 })}${F('Flee chance %', ep + '.fleeChance', { num: 1 })}</div>
+      <div class="grid2">${mediaBtn('Default image / video', ep + '.media', 'screen')}${mediaBtn('When hit (optional)', ep + '.hurtMedia', 'screen')}</div>
+      ${isFolderRef(e.media) ? `<label class="tog"><input type="checkbox" data-path="${esc(ep)}.keepPick" data-rr="1" ${e.keepPick ? '' : 'checked'} data-invert="1"> Pick a new default every turn</label>` : ''}
+      ${csSel('Cutscene when the battle starts', ep + '.introCutscene')}
+      <div class="f"><span class="fl">Found in</span><div class="row">${where.map(w => `<button class="btn small" ${goAttrs('place', w.id, 'enemies')}>${esc(w.name)} ›</button>`).join('') || '<span class="muted small">Not placed in any wild location yet — add it from a location’s Enemies tab.</span>'}</div></div>`) +
+    SECT('en-active', 'Most active', 'During these hours this enemy is more likely to be the one you meet. It can still appear at other times. 24-hour clock; can run past midnight (e.g. 20 to 6). Blank = no active time.',
+      `<div class="grid3">${F('From (hour)', ep + '.activeFrom', { ph: 'e.g. 20' })}${F('To (hour)', ep + '.activeTo', { ph: 'e.g. 6' })}${F('× more likely', ep + '.activeBoost', { num: 1 })}</div>
+      ${F('Shown in the handbook as (optional)', ep + '.active', { ph: e.activeFrom !== '' && e.activeTo !== '' ? `${fmtHour(e.activeFrom)} – ${fmtHour(e.activeTo)}` : 'e.g. Night' })}`) +
+    SECT('en-sounds', 'Sounds when you damage it', 'Empty groups use the default hit sounds (Rules → Battle).',
+      `${soundListUI('Right on the hit', ep + '.hurtSounds', '')}${soundListUI('Shortly after', ep + '.hurtSoundsLater', '')}
+      ${(e.hurtSoundsLater || []).some(o => o && o.sound) ? F('“Shortly after” delay (seconds)', ep + '.hurtDelay', { num: 1 }) : ''}`);
+  return tools + sub + body;
+}
+
+// ---- ITEMS ----
+function pageItems() {
+  return ITEM_CATS.map(c => {
+    const list = G.items.filter(i => i.cat === c);
+    return SECT('items-' + c, `${catName(c)} · ${list.length}`, '', `<div class="cards2">${list.map(i => navCard(refThumb(i.media, '<span class="th ph">◆</span>'), i.name, esc(itemSummary(i)), goAttrs('item', i.id))).join('')}
+      <button class="btn small" data-act="newItem" data-cat="${c}">+ New ${esc(catName(c).toLowerCase().replace(/s$/, ''))}</button></div>`);
+  }).join('');
+}
+function itemUses(id) {
+  const out = [];
+  if (G.shop.listings.some(l => l.item === id)) out.push([`${G.shop.name}`, goAttrs('place', 'town', 'shop')]);
+  if (G.workshop.listings.some(l => l.item === id) || G.workshop.recipes.some(r => r.item === id || r.ingredients.some(g => g.item === id))) out.push([`${G.workshop.name}`, goAttrs('place', 'town', 'workshop')]);
+  G.enemies.filter(e => (e.drops || []).some(d => d.item === id)).forEach(e => out.push([`${e.name} (drop)`, goAttrs('enemy', e.id, 'rewards')]));
+  return out;
+}
+function pageItem() {
+  const html = itemDetail().replace(/<div class="sec"><div class="row sb"><button class="btn small" data-act="closeItem">‹ All items<\/button><button class="btn small" data-act="dupItem">Duplicate<\/button><\/div><\/div>/, '')
+    .replace(/<div class="sec row"><button class="btn small danger" data-act="delItem">Delete item<\/button><\/div>/, '');
+  const uses = itemUses(editItem);
+  return `<div class="toolrow"><button class="btn small" data-act="dupItem">Duplicate</button><button class="btn small danger" data-act="delItem">Delete</button></div>${html}
+    <div class="sec"><h3>Used in</h3><div class="row" style="margin-top:6px">${uses.map(([n, at]) => `<button class="btn small" ${at}>${esc(n)} ›</button>`).join('') || '<span class="muted small">Not sold, crafted or dropped anywhere yet.</span>'}</div></div>`;
+}
+
+// ---- SCENES (cutscenes) ----
+function csUses(id) {
+  const out = [];
+  if (G.openingCutscene === id) out.push(['Opening cutscene', goAttrs('rules', undefined, 'game')]);
+  G.events.filter(e => e.cutscene === id).forEach(e => { const w = e.where; out.push([`${e.name} (event at ${placeName(w)})`,
+    goAttrs('place', w.startsWith('wild:') ? w.slice(5) : w === 'sleep' || w === 'morning' ? 'day' : w, 'events')]); });
+  G.enemies.forEach(e => { if (JSON.stringify(e).includes('"' + id + '"')) out.push([e.name, goAttrs('enemy', e.id)]); });
+  G.cutscenes.forEach(c => { if (c.id !== id && JSON.stringify(c.steps).includes('"' + id + '"')) out.push([c.name, goAttrs('scene', c.id)]); });
+  return out;
+}
+function pageScenes() {
+  return `<div class="sec"><p class="muted" style="margin:0 0 8px">Dialogue with images or looping videos, choices and effects. Events, enemies and other scenes play them.</p><div class="cards2">
+    ${G.cutscenes.map(c => { const u = csUses(c.id).length;
+      return `<div class="navrow">${navCard('<span class="th ph">🎬</span>', c.name, `${plural(c.steps.length, 'step')} · ${u ? 'used ' + u + '×' : 'not used yet'}`, goAttrs('scene', c.id))}<button class="btn small" data-act="preview" data-id="${esc(c.id)}" aria-label="Preview">▶</button></div>`; }).join('') || '<p class="muted">No scenes yet.</p>'}
+    <button class="btn gold" data-act="newCs">+ New scene</button></div></div>`;
+}
+function pageScene() {
+  const html = csDetail().replace(/<div class="row sb"><button class="btn small" data-act="closeCs">‹ All cutscenes<\/button><button class="btn small gold" data-act="preview" data-id="[^"]*">▶ Preview<\/button><\/div>/, '')
+    .replace(/<div class="sec row"><button class="btn small" data-act="dupCs">Duplicate cutscene<\/button><button class="btn small danger" data-act="delCs">Delete cutscene<\/button><\/div>/, '');
+  const uses = csUses(editCs);
+  return `<div class="toolrow"><button class="btn small gold" data-act="preview" data-id="${esc(editCs)}">▶ Preview</button><button class="btn small" data-act="dupCs">Duplicate</button><button class="btn small danger" data-act="delCs">Delete</button></div>${html}
+    <div class="sec"><h3>Used by</h3><div class="row" style="margin-top:6px">${uses.map(([n, at]) => `<button class="btn small" ${at}>${esc(n)} ›</button>`).join('') || '<span class="muted small">Nothing plays this scene yet.</span>'}</div></div>`;
+}
+
+// ---- RULES ----
+function pageRules() {
+  const sub = subtabs([['game', 'Game'], ['player', 'Player'], ['battle', 'Battle'], ['names', 'Names']]);
+  const r = route().sub;
+  if (r === 'player') return sub +
+    SECT('s1', G.stats.s1.name, 'Starts full. Enemies reduce it; reaching 0 is bad.', `<div class="grid2">${F('Name', 'stats.s1.name', { rr: 1 })}${F('Maximum', 'stats.s1.max', { num: 1 })}</div>`) +
+    SECT('s2', G.stats.s2.name, 'Starts at 0. Enemies increase it; reaching max is bad.', `<div class="grid2">${F('Name', 'stats.s2.name', { rr: 1 })}${F('Maximum', 'stats.s2.max', { num: 1 })}</div>`) +
+    SECT('factors', `${G.terms.factors} · ${G.factors.length}`, `Each ${G.terms.factor.toLowerCase()} boosts type 2 attacks tagged with it. Values change during play.`,
+      `${G.factors.map((f, i) => `<div class="opt"><div class="ctop"><b>${esc(f.name)}</b>${xBtn('factors', i, `Remove "${f.name}"? Conditions and effects using it will stop working.`)}</div>
+        <div class="grid2">${F('Name', `factors.${i}.name`, { rr: 1 })}${F('Starting value', `factors.${i}.start`, { num: 1 })}</div></div>`).join('') || '<p class="muted">None.</p>'}
+      <button class="btn small" style="margin-top:10px" data-act="addTo" data-path="factors" data-tpl="factor">+ ${esc(G.terms.factor)}</button>`) +
+    SECT('start', 'Starting kit', '', `${F('Starting gold', 'player.startGold', { num: 1 })}
+      <div class="grid2">${SEL('Starting weapon', 'player.startWeapon', itemOpts('weapons', '— none —'))}${SEL('Starting armour', 'player.startArmour', itemOpts('armour', '— none —'))}</div>
+      ${stacksUI('player.startItems', 'Also in the backpack')}`);
+  if (r === 'battle') return sub +
+    SECT('b-player', 'Attacking', 'With no weapon equipped, attacks use this base damage.', F('Base attack damage', 'battle.playerAttack', { num: 1 }) +
+      SUB('Default hit sounds', `<p class="muted small">Used for enemies (and weapons) without their own. Each group falls back separately.</p>
+        ${soundListUI('Right on the hit', 'battle.hitSounds', '')}${soundListUI('Shortly after', 'battle.hitSoundsLater', '')}
+        ${F('“Shortly after” delay (seconds)', 'battle.hitDelay', { num: 1 })}`)) +
+    SECT('b-factor', `${G.terms.factors} and type 2 attacks`, `Type 2 amount = power × (1 + average of tagged ${G.terms.factors.toLowerCase()} × this % ÷ 100). With 10%, a value of 5 makes it 1.5× stronger.`,
+      F(`% added per ${G.terms.factor.toLowerCase()} point`, 'battle.factorScale', { num: 1 })) +
+    SECT('b-tpl', `Attack templates · ${G.attackTemplates.length}`, 'Pick one when adding an attack. Save any attack with “☆ Save as template”. Editing a template doesn’t change attacks already made from it.',
+      `${G.attackTemplates.map((t, i) => `<div class="opt"><div class="ctop"><b>${esc(t.name)}</b>${xBtn('attackTemplates', i, `Delete template "${t.name}"?`)}</div>
+        <p class="muted small" style="margin:4px 0 0">${esc(t.desc || tplSummary(t.attack))}</p>${F('Name', `attackTemplates.${i}.name`, { rr: 1 })}</div>`).join('') || '<p class="muted">No templates.</p>'}
+      ${starterTemplates(G).some(t => !G.attackTemplates.some(x => x.name === t.name)) ? '<button class="btn small" style="margin-top:8px" data-act="restoreTpls">Restore missing starter templates</button>' : ''}`) +
+    SECT('b-defeat', 'Defeat screen', 'Shown when a loss becomes a defeat. The player can restart the day or restart from Day 1.',
+      `${F('Title', 'battle.defeatTitle')}${mediaBtn('Image / video', 'battle.defeatMedia', 'screen')}`);
+  if (r === 'names') return sub +
+    SECT('n-terms', 'Words used in the game', '', `<div class="grid2">${F('Factor (singular)', 'terms.factor', { rr: 1, ph: 'Factor' })}${F('Factors (plural)', 'terms.factors', { rr: 1, ph: 'Factors' })}
+      ${F('Boss trophy (singular)', 'terms.trophy', { rr: 1 })}${F('Boss trophies (plural)', 'terms.trophies', { rr: 1 })}
+      ${F('Stat 1', 'stats.s1.name', { rr: 1 })}${F('Stat 2', 'stats.s2.name', { rr: 1 })}</div>`) +
+    SECT('n-menu', 'Home menu', '', `<div class="grid2">${F('Explore', 'labels.explore', { rr: 1 })}${F('Town', 'labels.town')}${F('Rest', 'labels.rest', { rr: 1 })}${F('Backpack', 'labels.backpack', { rr: 1 })}${F('Handbook', 'labels.handbook', { rr: 1 })}${F('Sleep', 'labels.sleep')}</div>${F('Return home', 'labels.returnHome')}`) +
+    SECT('n-bp', 'Backpack sections', '', `<div class="grid2">${F('Weapons', 'backpack.weapons', { rr: 1 })}${F('Armour', 'backpack.armour', { rr: 1 })}${F('Consumables', 'backpack.consumables', { rr: 1 })}${F('Materials', 'backpack.materials', { rr: 1 })}${F('Miscellaneous', 'backpack.misc', { rr: 1 })}</div>`) +
+    SECT('n-places', 'Places', 'Wild locations are renamed on their own page.', `<div class="grid2">${F('Home', 'home.name', { rr: 1 })}${F('Town', 'town.name', { rr: 1 })}${F('Shop', 'shop.name', { rr: 1 })}${F('Workshop', 'workshop.name', { rr: 1 })}</div>`);
+  return sub + SECT('game', 'Game', 'The basics shown on your launcher.', `${F('Game name', 'name')}${F('Description (optional)', 'description', { area: 1 })}
+      ${csSel('Opening cutscene (plays when a new run starts)', 'openingCutscene')}`) +
+    SECT('game-next', 'Coming next', '', `<p class="muted" style="margin:0">The skill tree comes in step 5.</p>`);
+}
+
+// ---- Search ----
+function searchIndex() {
+  const out = [];
+  out.push([G.home.name, 'Place', goAttrs('place', 'home')], [G.town.name, 'Place', goAttrs('place', 'town')], ['Day & night', 'Place', goAttrs('place', 'day')],
+    [G.shop.name, 'Town', goAttrs('place', 'town', 'shop')], [G.workshop.name, 'Town', goAttrs('place', 'town', 'workshop')]);
+  G.wilds.forEach(w => out.push([w.name, 'Wild location', goAttrs('place', w.id)]));
+  G.enemies.forEach(e => out.push([e.name, 'Enemy', goAttrs('enemy', e.id)]));
+  G.items.forEach(i => out.push([i.name, catName(i.cat), goAttrs('item', i.id)]));
+  G.cutscenes.forEach(c => out.push([c.name, 'Scene', goAttrs('scene', c.id)]));
+  G.events.forEach(e => { const w = e.where; out.push([e.name, 'Event · ' + placeName(w), goAttrs('place', w.startsWith('wild:') ? w.slice(5) : w === 'sleep' || w === 'morning' ? 'day' : w, 'events')]); });
+  [['Stats, factors & starting kit', 'player'], ['Battle rules, hit sounds & templates', 'battle'], ['Names & labels', 'names'], ['Game name & opening', 'game']].forEach(([n, sub]) => out.push([n, 'Rules', goAttrs('rules', undefined, sub)]));
+  [...MEDIA.values()].forEach(m => out.push([m.name, 'Media · ' + m.kind, `data-act="mediaGo" data-id="${esc(m.id)}"`]));
+  return out;
+}
+async function openSearch() {
+  const idx = searchIndex();
+  const rows = q => { const t = q.trim().toLowerCase();
+    return idx.filter(([n, k]) => !t || n.toLowerCase().includes(t) || k.toLowerCase().includes(t)).slice(0, 40)
+      .map(([n, k, at]) => `<button class="mbtn srow" ${at.replace('data-act=', 'data-sact=')}><span class="grow"><b>${esc(n)}</b> <span class="muted small">${esc(k)}</span></span><span class="chev">›</span></button>`).join('') || '<p class="muted">No matches.</p>'; };
+  const v = await sheet({ title: 'Search', html: `<input class="in" id="askIn" placeholder="Enemy, item, place, scene, media…" autocomplete="off"><div class="ilist" id="sres">${rows('')}</div>`,
+    buttons: [{ label: 'Close', value: null }],
+    mount: (scrim, close) => {
+      const inp = scrim.querySelector('#askIn'), res = scrim.querySelector('#sres');
+      inp.addEventListener('input', () => { res.innerHTML = rows(inp.value); });
+      res.addEventListener('click', e => { const b = e.target.closest('[data-sact]'); if (b) close({ ...b.dataset }); });
+    } });
+  if (!v || typeof v !== 'object') return;
+  if (v.sact === 'mediaGo') { const m = MEDIA.get(v.id); mediaFolder = (m && m.folder) || ''; openSection('media'); return mediaInfo(v.id); }
+  nav = SECTIONS.some(x => x[0] === v.p) ? [{ p: v.p, sub: v.sub }] : [{ p: sectionOf(v.p) }, { p: v.p, id: v.id, sub: v.sub }];
+  syncNav(); renderEditor(); window.scrollTo(0, 0);
+}
+
+function pageTitle() {
+  const r = route();
+  if (r.p === 'place') return r.id === 'home' ? G.home.name : r.id === 'town' ? G.town.name : r.id === 'day' ? 'Day & night' : ((G.wilds.find(w => w.id === r.id) || {}).name || 'Place');
+  if (r.p === 'enemy') return (enemyById(r.id) || {}).name || 'Enemy';
+  if (r.p === 'item') return (itemById(r.id) || {}).name || 'Item';
+  if (r.p === 'scene') return (findCs(r.id) || {}).name || 'Scene';
+  return (SECTIONS.find(s2 => s2[0] === r.p) || [0, G.name])[1];
+}
 function editorBody() {
   termFix();
-  return ({ game: tabGame, stats: tabStats, places: tabPlaces, media: tabMedia, cutscenes: tabCutscenes, events: tabEvents, enemies: tabEnemies, items: tabItems, shop: tabShop, battle: tabBattle, time: tabTime }[editTab] || tabGame)();
+  const r = route();
+  switch (r.p) {
+    case 'place': return pagePlace(r.id);
+    case 'enemies': return pageEnemies();
+    case 'enemy': return pageEnemy();
+    case 'items': return pageItems();
+    case 'item': return pageItem();
+    case 'scenes': return pageScenes();
+    case 'scene': return pageScene();
+    case 'media': return tabMedia();
+    case 'rules': return pageRules();
+    default: return pageWorld();
+  }
 }
 function renderEditor() {
   const scroll = window.scrollY;
+  const r = route(), sec = sectionOf(r.p);
   app.innerHTML = `
     <div class="top">
-      <button class="btn small" data-act="home" aria-label="Back to games">‹ Games</button>
-      <div class="title">${esc(G.name)}</div>
-      <span id="status" class="status ok">Saved ✓</span>
+      ${nav.length > 1 ? `<button class="btn small" data-act="back" aria-label="Back">‹ Back</button>` : `<button class="btn small" data-act="home" aria-label="Back to games">‹ Games</button>`}
+      <div class="title">${esc(pageTitle())}${nav.length > 1 ? '' : `<span class="muted small gname"> · ${esc(G.name)}</span>`}</div>
+      <span id="status" class="status ok">✓</span>
+      <button class="btn small icon" data-act="search" aria-label="Search">🔍</button>
+      <button class="btn small gold icon" data-act="playThis" aria-label="Play this game">▶</button>
     </div>
-    <div class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab" role="tab" aria-selected="${k === editTab}" data-act="tab" data-tab="${k}">${esc(k === 'stats' ? 'Stats & ' + G.terms.factors.toLowerCase() : l)}</button>`).join('')}</div>
     <div id="edBody">${editorBody()}</div>${datalists()}
-    <div class="foot"><button class="btn gold" data-act="playThis">▶ Play this game</button></div>`;
+    <nav class="bnav">${SECTIONS.map(([k, l, ic]) => `<button data-act="nav" data-p="${k}" aria-current="${k === sec}"><span>${ic}</span>${esc(l)}</button>`).join('')}</nav>`;
   window.scrollTo(0, scroll);
-  // Keep the selected tab visible by scrolling only the tab bar sideways (never the page).
-  const bar = app.querySelector('.tabs'), sel = app.querySelector('.tab[aria-selected=true]');
-  if (bar && sel) bar.scrollLeft = Math.max(0, sel.offsetLeft - (bar.clientWidth - sel.offsetWidth) / 2);
 }
 const rerender = () => { if (G && document.getElementById('edBody')) renderEditor(); };
 
@@ -2527,7 +2828,32 @@ app.addEventListener('click', async e => {
     case 'play': return openPlay(id);
     case 'more': return moreMenu(id);
     // editor
-    case 'tab': editTab = b.dataset.tab; editCs = null; editEnemy = null; editItem = null; mSel = null; window.scrollTo(0, 0); return renderEditor();
+    // ---- navigation ----
+    case 'nav': return openSection(b.dataset.p);
+    case 'back': return back();
+    case 'go': {
+      const p = b.dataset.p, sub = b.dataset.sub;
+      if (SECTIONS.some(x => x[0] === p)) { nav = [{ p, sub }]; syncNav(); renderEditor(); return window.scrollTo(0, 0); }
+      return go({ p, id: id, sub });
+    }
+    case 'sub': route().sub = b.dataset.sub; renderEditor(); return window.scrollTo(0, 0);
+    case 'search': return openSearch();
+    case 'newCsAt': {
+      // Name the new scene after what it belongs to, e.g. "Wolf · intro" or the event's name.
+      const owner = getPath(G, path.split('.').slice(0, 2).join('.')), field = path.split('.').pop();
+      const suffix = { introCutscene: 'intro', victoryCutscene: 'victory', defeatCutscene: 'defeat', openingCutscene: 'opening' }[field] || (path.endsWith('loss.cutscene') ? 'loss' : '');
+      const base = path === 'openingCutscene' ? 'Opening' : owner && owner.name ? owner.name : '';
+      const c = newCutscene(base ? base + (suffix && base !== 'Opening' ? ' · ' + suffix : '') : undefined);
+      setPath(G, path, c.id); scheduleSave(); return go({ p: 'scene', id: c.id });
+    }
+    case 'addEvent': { const ev = tpl('event'); ev.where = b.dataset.where; ev.name = `Event ${G.events.length + 1}`; G.events.push(ev); scheduleSave(); return rerender(); }
+    case 'newWild': { const w = tpl('wild'); w.encounters = []; w.boss = { enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }; G.wilds.push(w); scheduleSave(); return go({ p: 'place', id: w.id }); }
+    case 'delWild': {
+      const w = G.wilds.find(x => x.id === id); if (!w) return;
+      if (!(await ask(`Delete “${w.name}”?`, 'Its enemy list, boss and events go with it.', 'Delete', 'danger'))) return;
+      G.wilds = G.wilds.filter(x => x.id !== id); G.events = G.events.filter(e => e.where !== 'wild:' + id); scheduleSave(); return back();
+    }
+    case 'newEnemyAt': { const e = tpl('enemy'); G.enemies.push(e); getPath(G, path).push({ id: uid(), enemy: e.id, weight: 1, conds: grp() }); scheduleSave(); return go({ p: 'enemy', id: e.id }); }
     case 'playThis': await flushSave(); return openPlay(G.id);
     case 'addTo': getPath(G, path).push(tpl(b.dataset.tpl)); scheduleSave(); return rerender();
     case 'delAt': {
@@ -2569,27 +2895,27 @@ app.addEventListener('click', async e => {
       if (!(await ask(`Delete ${mSel.size} file${mSel.size === 1 ? '' : 's'}?`, used ? 'Some are used in this game; those places will show nothing.' : 'They will be removed from the app.', 'Delete', 'danger'))) return;
       await deleteMedia([...mSel]); mSel = null; return rerender();
     }
-    case 'newCs': { const c = newCutscene(); editCs = c.id; window.scrollTo(0, 0); return rerender(); }
-    case 'newCsFor': { const ev = G.events[i]; const c = newCutscene(ev.name); ev.cutscene = c.id; editTab = 'cutscenes'; editCs = c.id; window.scrollTo(0, 0); return rerender(); }
-    case 'openCs': editTab = 'cutscenes'; editCs = id; window.scrollTo(0, 0); return rerender();
-    case 'closeCs': editCs = null; window.scrollTo(0, 0); return rerender();
+    case 'newCs': { const c = newCutscene(); return go({ p: 'scene', id: c.id }); }
+    case 'newCsFor': { const ev = G.events[i]; const c = newCutscene(ev.name); ev.cutscene = c.id; return go({ p: 'scene', id: c.id }); }
+    case 'openCs': return go({ p: 'scene', id });
+    case 'closeCs': return back();
     case 'addStep': { const list = getPath(G, path); list.push(stepTpl(b.dataset.t, findCs(editCs) || { steps: list })); scheduleSave(); return rerender(); }
     case 'insStep': return insertStep(path, i);
-    case 'dupCs': { const c = reId(clone(findCs(editCs))); c.name += ' copy'; G.cutscenes.push(c); editCs = c.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'dupCs': { const c = reId(clone(findCs(editCs))); c.name += ' copy'; G.cutscenes.push(c); scheduleSave(); toast('Duplicated — you’re now editing the copy'); return replaceRoute({ p: 'scene', id: c.id }); }
     case 'delCs': {
       const c = findCs(editCs);
       if (!(await ask(`Delete "${c.name}"?`, 'Events using it will stop playing anything.', 'Delete', 'danger'))) return;
-      G.cutscenes = G.cutscenes.filter(x => x.id !== c.id); editCs = null; scheduleSave(); return rerender();
+      G.cutscenes = G.cutscenes.filter(x => x.id !== c.id); scheduleSave(); return nav.length > 1 ? back() : openSection('scenes');
     }
     case 'preview': return preview(id);
-    case 'newEnemy': { const e = tpl('enemy'); G.enemies.push(e); editEnemy = e.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
-    case 'openEnemy': editTab = 'enemies'; editEnemy = id; window.scrollTo(0, 0); return rerender();
-    case 'closeEnemy': editEnemy = null; window.scrollTo(0, 0); return rerender();
-    case 'dupEnemy': { const e = reId(clone(G.enemies.find(x => x.id === editEnemy))); e.name += ' copy'; G.enemies.push(e); editEnemy = e.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'newEnemy': { const e = tpl('enemy'); G.enemies.push(e); scheduleSave(); return go({ p: 'enemy', id: e.id }); }
+    case 'openEnemy': return go({ p: 'enemy', id });
+    case 'closeEnemy': return back();
+    case 'dupEnemy': { const e = reId(clone(G.enemies.find(x => x.id === editEnemy))); e.name += ' copy'; G.enemies.push(e); scheduleSave(); toast('Duplicated — you’re now editing the copy'); return replaceRoute({ p: 'enemy', id: e.id, sub: route().sub }); }
     case 'delEnemy': {
       const e = G.enemies.find(x => x.id === editEnemy);
       if (!(await ask(`Delete "${e.name}"?`, 'Wild locations using it will stop spawning it.', 'Delete', 'danger'))) return;
-      G.enemies = G.enemies.filter(x => x.id !== e.id); editEnemy = null; scheduleSave(); return rerender();
+      G.enemies = G.enemies.filter(x => x.id !== e.id); scheduleSave(); return nav.length > 1 ? back() : openSection('enemies');
     }
     case 'testBattle': return testBattle(id);
     case 'addAttack': {
@@ -2610,14 +2936,14 @@ app.addEventListener('click', async e => {
       return toast(`Saved “${n}” as a template`);
     }
     case 'restoreTpls': { for (const t of starterTemplates(G)) if (!G.attackTemplates.some(x => x.name === t.name)) G.attackTemplates.push(t); scheduleSave(); return rerender(); }
-    case 'newItem': { const it = normItem({ id: uid(), name: `New ${catName(b.dataset.cat).toLowerCase().replace(/s$/, '')}`, cat: b.dataset.cat }); G.items.push(it); editItem = it.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
-    case 'openItem': editTab = 'items'; editItem = id; window.scrollTo(0, 0); return rerender();
-    case 'closeItem': editItem = null; window.scrollTo(0, 0); return rerender();
-    case 'dupItem': { const it = reId(clone(itemById(editItem))); it.name += ' copy'; G.items.push(it); editItem = it.id; scheduleSave(); window.scrollTo(0, 0); return rerender(); }
+    case 'newItem': { const it = normItem({ id: uid(), name: `New ${catName(b.dataset.cat).toLowerCase().replace(/s$/, '')}`, cat: b.dataset.cat }); G.items.push(it); scheduleSave(); return go({ p: 'item', id: it.id }); }
+    case 'openItem': return go({ p: 'item', id });
+    case 'closeItem': return back();
+    case 'dupItem': { const it = reId(clone(itemById(editItem))); it.name += ' copy'; G.items.push(it); scheduleSave(); toast('Duplicated — you’re now editing the copy'); return replaceRoute({ p: 'item', id: it.id }); }
     case 'delItem': {
       const it = itemById(editItem);
       if (!(await ask(`Delete "${it.name}"?`, 'Shops, recipes, drops and effects using it will skip it.', 'Delete', 'danger'))) return;
-      G.items = G.items.filter(x => x.id !== it.id); editItem = null; scheduleSave(); return rerender();
+      G.items = G.items.filter(x => x.id !== it.id); scheduleSave(); return nav.length > 1 ? back() : openSection('items');
     }
     case 'toggleTag': { const arr = getPath(G, path); const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); else arr.push(id); scheduleSave(); return rerender(); }
     case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
