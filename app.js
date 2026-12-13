@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-13 · 31';
+const APP_VERSION = '2026-12-13 · 32';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -152,6 +152,7 @@ const CONDS = {
   trophies: { get label() { return G.terms.trophies + ' owned'; }, d: () => ({ op: '>=', value: 1 }) },
   enemyHp: { label: 'Battle: enemy HP %',     d: () => ({ op: '<=', value: 50 }) },
   turn:    { label: 'Battle: turn number',    d: () => ({ op: '>=', value: 3 }) },
+  phaseTurn: { label: 'Battle: turns done in this phase', d: () => ({ op: '>=', value: 1 }) },
   phase:   { label: 'Battle: phase number',   d: () => ({ op: '=', value: 1 }) },
   lastAttack: { label: 'Battle: enemy just used', d: () => ({ name: '' }) },
 };
@@ -767,6 +768,7 @@ function condTrue(c, st) {
     case 'trophies': return cmp((st.trophies || []).length, c.op, num(c.value));
     case 'enemyHp': return !!BATTLE && cmp(Math.round(BATTLE.hp / Math.max(1, num(BATTLE.enemy.hp, 1)) * 100), c.op, num(c.value));
     case 'turn': return !!BATTLE && cmp(BATTLE.turn, c.op, num(c.value));
+    case 'phaseTurn': return !!BATTLE && cmp(num(BATTLE.phaseTurns), c.op, num(c.value));
     case 'phase': return !!BATTLE && cmp(BATTLE.pi + 1, c.op, num(c.value));
     case 'lastAttack': return !!BATTLE && String(BATTLE.last).trim().toLowerCase() === String(c.name || '').trim().toLowerCase();
   }
@@ -1561,6 +1563,8 @@ function phaseUI(e, ep, ph, k) {
     ${SUB(`When ${s2} hits max`, `${SEL(null, p + '.s2Max.action', [['loss', 'The player loses'], ['phase', 'Change phase']])}
       ${ph.s2Max.action === 'phase' ? `<div class="grid2">${SEL('Go to phase', p + '.s2Max.to', pOpts)}${F(`Reset ${s2} to`, p + '.s2Max.resetTo', { num: 1 })}</div>` : ''}
       ${effectsUI(p + '.s2Max.effects', `Also apply (e.g. change ${G.terms.factors.toLowerCase()})`)}`)}
+    ${SUB('Move on after a number of turns', `<p class="muted small">Once this many full turns (your action + the enemy’s) have passed in this phase, the battle moves to another phase. Blank = never. Set every phase to 1 for a new phase each turn.</p>
+      <div class="grid2">${F('Turns in this phase', p + '.afterTurns', { ph: 'never', rr: 1 })}${ph.afterTurns !== '' && ph.afterTurns != null ? SEL('Then go to', p + '.afterTo', [['next', 'Next phase (stays on the last)'], ...pOpts]) : ''}</div>`)}
     ${SUB('Phase changes', `<p class="muted small">Checked after every action; the first whose conditions are met happens. Needs at least one condition.</p>
       ${ph.transitions.map((t, i) => `<div class="opt"><div class="ctop"><b>Change to</b>${xBtn(p + '.transitions', i)}</div>
         ${SEL(null, `${p}.transitions.${i}.to`, pOpts)}${condsUI(`${p}.transitions.${i}.conds`, 'When')}</div>`).join('')}
@@ -2402,7 +2406,7 @@ function runBattle(enemyId, st, opts = {}) {
     st.gold = Math.max(0, num(vals.gold, st.gold)); st.exp = Math.max(0, num(vals.exp, st.exp));
     for (const f of G.factors) if (vals['f:' + f.id] !== undefined) st.factors[f.id] = Math.max(0, num(vals['f:' + f.id]));
     B.hp = clamp(num(vals.hp, B.hp), 0, num(e.hp, 1)); B.turn = Math.max(1, Math.round(num(vals.turn, B.turn)));
-    if (vals.phase !== undefined && +vals.phase !== B.pi) { B.pi = +vals.phase; B.phaseMedia = pickFrom(phase().media); B.shown = null; }
+    if (vals.phase !== undefined && +vals.phase !== B.pi) { B.pi = +vals.phase; B.phaseTurns = 0; B.phaseMedia = pickFrom(phase().media); B.shown = null; }
     watchObj = null; // re-snapshot quietly, so debug edits don't pop bubbles
     refresh(); toast('Debug changes applied');
   };
@@ -2411,7 +2415,7 @@ function runBattle(enemyId, st, opts = {}) {
   // A phase's opening cutscene plays on its own: the old video is removed first, and the new phase's
   // image/video only appears once the cutscene is over and the phase actually begins.
   async function enterPhase(i, first) {
-    B.pi = i;
+    B.pi = i; B.phaseTurns = 0;
     const ph = phase();
     if (findCs(ph.introCutscene)) {
       B.blank = true; refresh();
@@ -2472,6 +2476,11 @@ function runBattle(enemyId, st, opts = {}) {
       if (B.hp <= 0) return win();
       const r = await checkStats(); if (r) return r;
       let changed = false;
+      const cur = phase(), after = cur.afterTurns === '' || cur.afterTurns == null ? 0 : Math.round(num(cur.afterTurns));
+      if (after > 0 && num(B.phaseTurns) >= after) {
+        const j = cur.afterTo && cur.afterTo !== 'next' ? phaseIndex(cur.afterTo) : B.pi + 1;
+        if (j >= 0 && j < e.phases.length && j !== B.pi) { await enterPhase(j); continue; }
+      }
       for (const t of phase().transitions) {
         const j = phaseIndex(t.to);
         if (j >= 0 && j !== B.pi && t.conds.list.length && condsTrue(t.conds, st)) { await enterPhase(j); changed = true; break; }
@@ -2605,7 +2614,8 @@ function runBattle(enemyId, st, opts = {}) {
         r = await settle(); if (r) return r;
         r = await enemyTurn(); if (r) return r;
         r = await settle(); if (r) return r;
-        B.turn++;
+        B.turn++; B.phaseTurns = num(B.phaseTurns) + 1;
+        r = await settle(); if (r) return r; // a phase can end right as its turn count is reached
       }
     } finally { stage.querySelectorAll('video').forEach(v => v.pause()); BATTLE = null; }
   })();
