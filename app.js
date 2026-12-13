@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-13 · 30';
+const APP_VERSION = '2026-12-13 · 31';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -2343,7 +2343,7 @@ function runBattle(enemyId, st, opts = {}) {
 
   app.innerHTML = `<div class="bscreen${battleUiHidden ? ' hideui' : ''}" id="bscreen">
     <div class="fstage" data-act="bstage"></div>
-    <div class="btop"><span class="bclock" id="bclock"></span><button class="bhide" data-act="btoggle">Hide UI</button></div>
+    <div class="btop"><span class="bclock" id="bclock"></span><span class="row" style="gap:6px">${opts.preview ? '<button class="bhide" data-act="bdebug">🛠 Debug</button>' : ''}<button class="bhide" data-act="btoggle">Hide UI</button></span></div>
     <button class="bshow" data-act="btoggle">Show UI</button>
     <div class="bpanel">
       <div class="bfoe"><div class="row sb"><b>${esc(e.name)}</b><span class="muted small" id="bphase"></span><span class="small" id="bhpt"></span></div>
@@ -2378,6 +2378,34 @@ function runBattle(enemyId, st, opts = {}) {
   const play = async id => { if (id && findCs(id)) { hush(true); await playCutscene(id, st); hush(false); refresh(); } };
   const sound = (v, chance) => playSound(v, chance);
   async function effects(list) { const r = applyEffects(list, st); refresh(); if (r.cutscene) await play(r.cutscene); }
+  // Test battles only: change stats, factors, enemy HP, phase and more on the fly. Nothing is saved.
+  B.debug = async () => {
+    const fld = (label, k, v) => `<label class="f"><span>${esc(label)}</span><input class="in" type="number" inputmode="decimal" data-k="${k}" value="${esc(v)}"></label>`;
+    const html = `<p class="muted small" style="margin:0">Test battle only — nothing is saved. Changes apply when you tap Apply; limits (like ${esc(G.stats.s1.name)} at 0) are checked after your next action.</p>
+      <div class="chips" style="margin-top:10px"><button class="chip" data-quick="fresh">Fresh start</button><button class="chip" data-quick="s1low">${esc(G.stats.s1.name)} at 1</button><button class="chip" data-quick="s2high">${esc(G.stats.s2.name)} 1 below max</button><button class="chip" data-quick="hp1">Enemy at 1 HP</button><button class="chip" data-quick="fzero">All ${esc(G.terms.factors.toLowerCase())} 0</button><button class="chip" data-quick="fplus">All ${esc(G.terms.factors.toLowerCase())} +5</button></div>
+      <h3 style="margin-top:14px">You</h3><div class="grid2">${fld(`${G.stats.s1.name} (max ${max1})`, 's1', st.s1)}${fld(`${G.stats.s2.name} (max ${max2})`, 's2', st.s2)}${fld('Gold', 'gold', num(st.gold))}${fld('EXP', 'exp', num(st.exp))}</div>
+      ${G.factors.length ? `<h3 style="margin-top:14px">${esc(G.terms.factors)}</h3><div class="grid2">${G.factors.map(f => fld(f.name, 'f:' + f.id, num(st.factors[f.id]))).join('')}</div>` : ''}
+      <h3 style="margin-top:14px">${esc(e.name)}</h3><div class="grid2">${fld(`HP (max ${num(e.hp, 1)})`, 'hp', B.hp)}${fld('Turn number', 'turn', B.turn)}</div>
+      ${e.phases.length > 1 ? `<label class="f"><span>Phase (switches without its opening cutscene)</span><select class="in" data-k="phase">${e.phases.map((ph, k) => `<option value="${k}"${k === B.pi ? ' selected' : ''}>${k + 1}. ${esc(ph.name)}</option>`).join('')}</select></label>` : ''}`;
+    const vals = await sheet({ title: '🛠 Debug', html,
+      buttons: [{ label: 'Apply', cls: 'gold', fn: sc => { const o = {}; sc.querySelectorAll('[data-k]').forEach(el => { o[el.dataset.k] = el.value; }); return o; } }, { label: 'Cancel', value: null }],
+      mount: sc => sc.addEventListener('click', ev => {
+        const q = ev.target.closest('[data-quick]'); if (!q) return;
+        const set = (k, v) => { const el = sc.querySelector(`[data-k="${k}"]`); if (el) el.value = v; };
+        const allF = fn => G.factors.forEach(f => { const el = sc.querySelector(`[data-k="f:${f.id}"]`); if (el) el.value = fn(num(el.value)); });
+        ({ fresh: () => { set('s1', max1); set('s2', 0); }, s1low: () => set('s1', 1), s2high: () => set('s2', max2 - 1), hp1: () => set('hp', 1),
+          fzero: () => allF(() => 0), fplus: () => allF(v => v + 5) })[q.dataset.quick]();
+        q.classList.add('flash'); setTimeout(() => q.classList.remove('flash'), 300);
+      }) });
+    if (!vals || typeof vals !== 'object') return;
+    st.s1 = clamp(num(vals.s1, st.s1), 0, max1); st.s2 = clamp(num(vals.s2, st.s2), 0, max2);
+    st.gold = Math.max(0, num(vals.gold, st.gold)); st.exp = Math.max(0, num(vals.exp, st.exp));
+    for (const f of G.factors) if (vals['f:' + f.id] !== undefined) st.factors[f.id] = Math.max(0, num(vals['f:' + f.id]));
+    B.hp = clamp(num(vals.hp, B.hp), 0, num(e.hp, 1)); B.turn = Math.max(1, Math.round(num(vals.turn, B.turn)));
+    if (vals.phase !== undefined && +vals.phase !== B.pi) { B.pi = +vals.phase; B.phaseMedia = pickFrom(phase().media); B.shown = null; }
+    watchObj = null; // re-snapshot quietly, so debug edits don't pop bubbles
+    refresh(); toast('Debug changes applied');
+  };
   async function dialogue(steps) { if (steps && steps.length) { hush(true); await playCutscene({ steps }, st, { startMedia: B.shown }); hush(false); refresh(); } }
 
   // A phase's opening cutscene plays on its own: the old video is removed first, and the new phase's
@@ -2947,6 +2975,7 @@ app.addEventListener('click', async e => {
     }
     case 'toggleTag': { const arr = getPath(G, path); const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); else arr.push(id); scheduleSave(); return rerender(); }
     case 'bact': if (BATTLE && BATTLE.onAct) { const f = BATTLE.onAct; BATTLE.onAct = null; f(b.dataset.v); } return;
+    case 'bdebug': if (BATTLE && BATTLE.debug) return BATTLE.debug(); return;
     case 'btoggle': { battleUiHidden = !battleUiHidden; const sc = document.getElementById('bscreen'); if (sc) sc.classList.toggle('hideui', battleUiHidden); return; }
     case 'bstage': if (battleUiHidden) return; // fall through to advance the message
     case 'bnext': if (BATTLE && BATTLE.onNext) { const f = BATTLE.onNext; BATTLE.onNext = null; f(); } return;
