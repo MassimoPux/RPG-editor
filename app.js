@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-21 · 33';
+const APP_VERSION = '2026-12-21 · 34';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -2117,7 +2117,7 @@ function pageHub(id) {
     return sub + `<div class="sec"><p class="muted" style="margin:0">Plays the first time the player arrives in ${esc(h.name)}. Optional.</p>${h.introSteps.length ? `<button class="btn small gold" style="margin-top:8px" data-act="previewSteps" data-path="${esc(L)}">▶ Preview</button>` : ''}</div>
       ${h.introSteps.map((x, i) => stepUI(x, i, L, labels, h.introSteps.length)).join('')}<div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>`;
   }
-  return sub + `<div class="sec"><div class="cards2">${h.levels.map((l, i) => `<div class="navrow">${navCard(refThumb(stablePick(l.media), '<span class="th ph">▶</span>'), l.name,
+  return sub + `<div class="sec">${F(`${T().hub} name`, hp + '.name', { rr: 1 })}<p class="muted small" style="margin:0">Players can pick any ${esc(T().level.toLowerCase())} here, in any order.</p></div><div class="sec"><div class="cards2">${h.levels.map((l, i) => `<div class="navrow">${navCard(refThumb(stablePick(l.media), '<span class="th ph">▶</span>'), l.name,
       `${plural(l.steps.length, 'step')} · gives ${num(l.keys, 1)} ${esc((num(l.keys, 1) === 1 ? T().key : T().keys).toLowerCase())}`, goAttrs('level', l.id))}
       <span class="tools"><button data-act="move" data-path="${hp}.levels" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button data-act="move" data-path="${hp}.levels" data-i="${i}" data-dir="1" ${i === h.levels.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span></div>`).join('') || '<p class="muted">No levels yet.</p>'}
     <button class="btn gold" data-act="newLevel" data-path="${hp}.levels">+ New ${esc(T().level.toLowerCase())}</button></div>
@@ -2133,7 +2133,7 @@ function pageLevel(id) {
       ${F(`${T().keys} given when finished`, p + '.keys', { num: 1, rr: 1 })}
       <p class="muted small">${esc(T().keys)} are given the first time the ${esc(T().level.toLowerCase())} is finished. Replays give none.</p>`);
   const labels = l.steps.filter(x => x.type === 'label').map(x => x.name);
-  return tools + sub + `<div class="sec"><p class="muted small" style="margin:0">Tip: a Choice without a speaker or prompt reuses the dialogue just before it. Write {roll} to show the last dice roll.</p></div>
+  return tools + sub + `<div class="sec">${F(`${T().level} name`, p + '.name', { rr: 1 })}<p class="muted small" style="margin:0">Tip: a Choice without a speaker or prompt reuses the dialogue just before it. Write {roll} to show the last dice roll.</p></div>
     ${l.steps.map((x, i) => stepUI(x, i, L, labels, l.steps.length)).join('')}<div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>`;
 }
 function pageStoryRules() {
@@ -3220,13 +3220,18 @@ app.addEventListener('click', async e => {
       setPath(G, path, c.id); scheduleSave(); return go({ p: 'scene', id: c.id });
     }
     case 'addEvent': { const ev = tpl('event'); ev.where = b.dataset.where; ev.name = `Event ${G.events.length + 1}`; G.events.push(ev); scheduleSave(); return rerender(); }
-    case 'newHub': { const h = hubTpl(`${T().hub} ${G.hubs.length + 1}`); G.hubs.push(h); scheduleSave(); return go({ p: 'hub', id: h.id, sub: 'setup' }); }
+    case 'newHub': {
+      const nm = (await askText(`Name your ${T().hub.toLowerCase()}`, `${T().hub} ${G.hubs.length + 1}`) || '').trim(); if (!nm) return;
+      const h = hubTpl(nm); G.hubs.push(h); scheduleSave(); return go({ p: 'hub', id: h.id, sub: 'setup' }); }
     case 'delHub': {
       const h = G.hubs.find(x => x.id === id); if (!h) return;
       if (!(await ask(`Delete “${h.name}”?`, `Its ${h.levels.length} ${T().level.toLowerCase()}(s) go with it.`, 'Delete', 'danger'))) return;
       G.hubs = G.hubs.filter(x => x.id !== id); scheduleSave(); return back();
     }
-    case 'newLevel': { const list = getPath(G, path); const l = levelTpl(`${T().level} ${list.length + 1}`); list.push(l); scheduleSave(); return go({ p: 'level', id: l.id }); }
+    case 'newLevel': {
+      const list = getPath(G, path);
+      const nm = (await askText(`Name your ${T().level.toLowerCase()}`, `${T().level} ${list.length + 1}`) || '').trim(); if (!nm) return;
+      const l = levelTpl(nm); list.push(l); scheduleSave(); return go({ p: 'level', id: l.id }); }
     case 'dupLevel': { const loc = levelLoc(id); const c = reId(clone(loc.level)); c.name += ' copy'; loc.hub.levels.splice(loc.li + 1, 0, c); scheduleSave(); toast('Duplicated — you’re now editing the copy'); return replaceRoute({ p: 'level', id: c.id }); }
     case 'delLevel': {
       const loc = levelLoc(id); if (!loc) return;
