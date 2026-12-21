@@ -358,6 +358,33 @@ details.path .addgrid{margin-top:10px}
 .chip.flash{background:var(--ok);color:#06210f}.pw>details.item{background:var(--panel);margin:0}
 </style>
 
+<style>
+/* ---- Interactive Story ---- */
+.gtag{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:99px;background:rgba(255,255,255,.08);color:var(--muted,#aaa);vertical-align:middle;margin-left:4px}
+.dicebox{display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0}
+.die{font-size:72px;line-height:1;filter:drop-shadow(0 4px 12px rgba(0,0,0,.6));color:#fff;transition:transform .15s}
+.die.rolling{animation:dieroll .25s linear infinite}
+@keyframes dieroll{0%{transform:rotate(0) scale(1)}50%{transform:rotate(180deg) scale(1.12)}100%{transform:rotate(360deg) scale(1)}}
+.die[data-n="6"]{color:#f5c542}
+.dicebox .btn{min-width:160px}
+.cs-text.count{font-variant-numeric:tabular-nums}
+.storyhud{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;font-weight:600}
+.storyhud .keys{background:rgba(245,197,66,.14);color:#f5c542;padding:4px 10px;border-radius:99px;font-variant-numeric:tabular-nums}
+.hubchips{display:flex;gap:6px;overflow-x:auto;padding:0 14px 8px}
+.hubchips .chip.on{background:#f5c542;color:#1a1408}
+.levels{gap:8px}
+.lvl{display:flex;align-items:center;gap:12px;text-align:left;width:100%;padding:10px;border-radius:14px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:inherit;font:inherit}
+.lvl .th{flex:none}
+.lvl .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lvl .lk{font-size:12px;color:#f5c542}
+.lvl.done{opacity:.78}
+.lvl.done .lk{color:#7ad48a}
+.gate{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border-radius:14px;border:1px dashed rgba(255,255,255,.2);margin-top:6px}
+.gate.open{border-style:solid;border-color:#f5c542;background:rgba(245,197,66,.08)}
+.lvldone{text-align:center}
+.lvldone .big{font-size:44px;margin:4px 0 8px}
+.gold-t{color:#f5c542;font-weight:600}
+</style>
 <script src="app.js"></script>
 </body>
 </html>

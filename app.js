@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-13 · 32';
+const APP_VERSION = '2026-12-21 · 33';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -115,6 +115,32 @@ function defaultGame(name) {
     events: [],
   };
 }
+// ---- Interactive Story games ----
+// A story game is split into hubs; each hub has levels (step lists like scenes). Finishing a level gives
+// that hub's keys; enough keys open the gate to the next hub. Shares media, sounds and the scene player.
+const allLevels = () => (G.hubs || []).flatMap(h => h.levels);
+const STORY_CONDS = ['lastRoll', 'keysHere', 'levelDone', 'flag', 'chance'];
+const STORY_EFFECTS = ['flag'];
+const isStory = () => !!G && G.type === 'story';
+function levelTpl(name) { return { id: uid(), name: name || 'New level', description: '', media: '', keys: 1, steps: [] }; }
+function hubTpl(name) { return { id: uid(), name: name || 'New hub', description: '', media: '', keysNeeded: 3, gateText: '', introSteps: [], levels: [] }; }
+function normStory(g) {
+  g.story = Object.assign({ terms: { key: 'Key', keys: 'Keys', hub: 'Hub', level: 'Level' }, dice: { seconds: 3, speeds: [0.25, 0.5, 1, 1.5, 2] } }, g.story);
+  g.story.terms = Object.assign({ key: 'Key', keys: 'Keys', hub: 'Hub', level: 'Level' }, g.story.terms);
+  for (const k of Object.keys(g.story.terms)) if (!String(g.story.terms[k] || '').trim()) g.story.terms[k] = { key: 'Key', keys: 'Keys', hub: 'Hub', level: 'Level' }[k];
+  g.story.dice = Object.assign({ seconds: 3, speeds: [0.25, 0.5, 1, 1.5, 2] }, g.story.dice);
+  g.hubs = g.hubs || [];
+  g.hubs.forEach(h => { h.levels = h.levels || []; h.introSteps = h.introSteps || []; h.levels.forEach(l => { l.steps = l.steps || []; }); });
+  return g;
+}
+function defaultStory(name) {
+  const g = defaultGame(name); g.type = 'story';
+  normStory(g);
+  const h = hubTpl('Hub 1');
+  const l = levelTpl('Level 1'); l.steps.push({ id: uid(), type: 'line', speaker: '', text: 'Your story begins here.', media: '', sound: '', videoSound: false });
+  h.levels.push(l); g.hubs.push(h);
+  return g;
+}
 function normalise(g) {
   const d = defaultGame(g.name);
   for (const k of Object.keys(d)) if (g[k] === undefined) g[k] = d[k];
@@ -132,6 +158,7 @@ function normalise(g) {
   g.shop.listings = g.shop.listings || []; g.workshop.listings = g.workshop.listings || []; g.workshop.recipes = g.workshop.recipes || [];
   g.cutscenes.forEach(c => { c.steps = c.steps || []; });
   g.events.forEach(e => { e.conds = e.conds || { mode: 'all', list: [] }; });
+  if (g.type === 'story') normStory(g);
   return g;
 }
 
@@ -147,6 +174,9 @@ const CONDS = {
   day:    { label: 'Day number',    d: () => ({ op: '>=', value: 2 }) },
   flag:   { label: 'Flag',          d: () => ({ flag: '', is: 'set' }) },
   chance: { label: 'Random chance', d: () => ({ value: 50 }) },
+  lastRoll:  { label: 'Last dice roll',       d: () => ({ op: '>=', value: 4 }) },
+  keysHere:  { get label() { return (G && G.story ? G.story.terms.keys : 'Keys') + ' in this hub'; }, d: () => ({ op: '>=', value: 1 }) },
+  levelDone: { get label() { return (G && G.story ? G.story.terms.level : 'Level') + ' completed'; }, d: () => ({ level: '' }) },
   hasItem:  { label: 'Has item',             d: () => ({ item: G.items[0]?.id || '', op: '>=', value: 1 }) },
   equipped: { label: 'Has item equipped',    d: () => ({ item: G.items[0]?.id || '' }) },
   trophies: { get label() { return G.terms.trophies + ' owned'; }, d: () => ({ op: '>=', value: 1 }) },
@@ -170,13 +200,17 @@ const EFFECTS = {
   takeItem: { label: 'Take item',            d: () => ({ item: G.items[0]?.id || '', value: 1 }) },
 };
 const STEP_TYPES = [['line', 'Dialogue'], ['choice', 'Choice'], ['effects', 'Effects'], ['branch', 'If… jump'], ['label', 'Label'], ['end', 'End']];
-const STEP_NAME = Object.fromEntries(STEP_TYPES);
+const STORY_STEP_TYPES = [['line', 'Dialogue'], ['choice', 'Choice'], ['video', 'Video'], ['dice', 'Dice roll'], ['wait', 'Wait'], ['effects', 'Set flag'], ['branch', 'If… jump'], ['label', 'Label'], ['end', 'End level']];
+const stepTypes = () => (isStory() ? STORY_STEP_TYPES : STEP_TYPES);
+const STEP_NAME = Object.fromEntries([...STEP_TYPES, ...STORY_STEP_TYPES.filter(([k]) => !['effects', 'end'].includes(k))]);
+const outcome = (from, to) => ({ id: uid(), from, to, steps: [], then: 'next' });
 const option = text => ({ id: uid(), text, conds: grp(), locked: 'show', effects: [], steps: [], then: 'next' });
 // Every label in a cutscene, including ones inside option paths.
 function allLabels(steps, out = new Set()) {
   for (const st of steps || []) {
     if (st.type === 'label') out.add(st.name);
     if (st.type === 'choice') st.options.forEach(o => allLabels(o.steps, out));
+    if (st.type === 'dice') (st.outcomes || []).forEach(o => allLabels(o.steps, out));
   }
   return out;
 }
@@ -192,12 +226,17 @@ function stepTpl(t, c) {
   if (t === 'effects') return { id, type: t, effects: [] };
   if (t === 'branch') return { id, type: t, conds: grp(), then: 'next', else: 'next' };
   if (t === 'label') return { id, type: t, name: nextLabel(c) };
+  if (t === 'video') return { id, type: t, media: '', text: '', twister: true, seconds: '' };
+  if (t === 'dice') return { id, type: t, prompt: 'Roll the dice!', outcomes: [outcome(1, 3), outcome(4, 6)] };
+  if (t === 'wait') return { id, type: t, seconds: 10, text: '', auto: false };
   return { id, type: 'end' };
 }
 function tpl(name) {
   switch (name) {
-    case 'cond': return { type: 'stat', ...CONDS.stat.d() };
-    case 'eff': return { type: 'stat', ...EFFECTS.stat.d() };
+    case 'cond': return isStory() ? { type: 'lastRoll', ...CONDS.lastRoll.d() } : { type: 'stat', ...CONDS.stat.d() };
+    case 'eff': return isStory() ? { type: 'flag', ...EFFECTS.flag.d() } : { type: 'stat', ...EFFECTS.stat.d() };
+    case 'outcome': return outcome(1, 6);
+    case 'level': return levelTpl();
     case 'option': return option('New option');
     case 'factor': return { id: uid(), name: `${G.terms.factor} ${G.factors.length + 1}`, start: 0 };
     case 'wild': return { id: uid(), name: `Wild ${G.wilds.length + 1}`, description: '', owned: false, price: 100, media: '' };
@@ -652,7 +691,7 @@ async function backupVideoSound(v, id) {
     if (c.state !== 'running') await c.resume().catch(() => {});
     const buf = await videoTrack(id);
     if (!v.isConnected || v._snd) return;
-    const src = c.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(c.destination);
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true; src.playbackRate.value = v.playbackRate || 1; src.connect(c.destination);
     src.start(0, (v.currentTime || 0) % buf.duration);
     v._snd = src;
   } catch (e) {}
@@ -763,6 +802,9 @@ function condTrue(c, st) {
     case 'day': return cmp(num(st.day), c.op, num(c.value));
     case 'flag': return !!(st.flags || {})[c.flag] === (c.is !== 'unset');
     case 'chance': return Math.random() * 100 < num(c.value);
+    case 'lastRoll': return cmp(num(st.lastRoll), c.op, num(c.value));
+    case 'keysHere': return cmp(num((st.keys || {})[st.hub]), c.op, num(c.value));
+    case 'levelDone': return !!(st.done || {})[c.level];
     case 'hasItem': return cmp(itemCount(st, c.item), c.op, num(c.value));
     case 'equipped': { const eq = st.equipped || {}; return !!c.item && (eq.weapon === c.item || eq.armour === c.item); }
     case 'trophies': return cmp((st.trophies || []).length, c.op, num(c.value));
@@ -804,6 +846,7 @@ function fillText(t, st) {
   return String(t || '').replace(/\{(\w+)\}/g, (m, k) => {
     if (k === 'gold' || k === 'exp' || k === 'day' || k === 's1' || k === 's2') return String(st[k]);
     if (k === 'time') return fmtHour(st.hour);
+    if (k === 'roll') return String(num(st.lastRoll));
     if (k === 'enemy' && BATTLE) return BATTLE.enemy.name;
     if (k === 'hp' && BATTLE) return String(Math.max(0, BATTLE.hp));
     return m;
@@ -877,6 +920,71 @@ function playCutscene(id, st, opts = {}) {
       });
     }
 
+    // ---- Interactive Story steps: dice, Time Twister video, countdown ----
+    const DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+    const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+    function rollDie(label = 'Roll') {
+      return new Promise(res => {
+        choicesEl.innerHTML = `<div class="dicebox"><div class="die" id="die">🎲</div><button class="btn gold" id="rollBtn">${esc(label)}</button></div>`;
+        const die = choicesEl.querySelector('#die'), btn = choicesEl.querySelector('#rollBtn');
+        choicesEl.onclick = async e => {
+          e.stopPropagation();
+          if (!e.target.closest('#rollBtn') || btn.disabled) return;
+          btn.disabled = true; die.classList.add('rolling');
+          const n = 1 + Math.floor(Math.random() * 6);
+          for (let k = 0; k < 9; k++) { die.textContent = DIE[1 + Math.floor(Math.random() * 6)]; await sleepMs(60 + k * 12); }
+          die.classList.remove('rolling'); die.textContent = DIE[n]; die.dataset.n = n;
+          await sleepMs(550);
+          choicesEl.onclick = null;
+          res(n);
+        };
+      });
+    }
+    function showInfo(name, text) { nameEl.textContent = name || ''; nameEl.hidden = !name; textEl.textContent = text; box.classList.add('done', 'nomore'); }
+    async function timeTwister(s) {
+      setMedia(s.media);
+      await sleepMs(30);                       // let the video element start, then hold it
+      const v = mediaEl.querySelector('video');
+      if (!v) { showInfo('', 'Time Twister needs a video.'); await waitTap(); return; }
+      v.loop = true; quietVideo(v);
+      const D = G.story.dice, secs = Math.max(0.5, num(s.seconds === '' || s.seconds == null ? D.seconds : s.seconds, 3));
+      showInfo('', fillText(s.text, st) || 'Time Twister! Roll 1–5 to play the video (higher is faster). Roll a 6 to move on.');
+      for (let rolls = 0; rolls < 500; rolls++) {
+        const n = await rollDie(rolls ? 'Roll again' : 'Roll');
+        st.lastRoll = n;
+        if (n === 6) { showInfo('', '6! Moving on…'); await sleepMs(700); break; }
+        const speed = Math.max(0.0625, num(D.speeds[n - 1], 1));
+        v.playbackRate = speed;
+        resumeVideo(v);
+        for (let t = Math.ceil(secs); t > 0; t--) { showInfo('', `Rolled ${n} — playing at ${speed}× · ${t}s`); await sleepMs(Math.min(1000, secs * 1000 / Math.ceil(secs))); }
+        quietVideo(v);
+        showInfo('', `Rolled ${n}. Roll again — a 6 moves on.`);
+      }
+      quietVideo(v); v.playbackRate = 1;
+      choicesEl.innerHTML = '';
+    }
+    async function plainVideo(s) {
+      setMedia(s.media);
+      await sleepMs(30);
+      const v = mediaEl.querySelector('video');
+      showInfo('', fillText(s.text, st) || '');
+      if (!v) { await waitTap(); return; }
+      v.loop = false; v.currentTime = 0; resumeVideo(v);
+      await new Promise(r => { v.onended = r; onTap = r; });   // ends by itself, or tap to skip
+      onTap = null;
+    }
+    async function countdown(s) {
+      const total = Math.max(1, Math.round(num(s.seconds, 10)));
+      for (let t = total; t > 0; t--) { showInfo('', `${fillText(s.text, st) || 'Wait…'}\n${t}s`); textEl.classList.add('count'); await sleepMs(1000); }
+      textEl.classList.remove('count');
+      if (s.auto) return;
+      showInfo('', fillText(s.text, st) || 'Ready.');
+      await new Promise(res => {
+        choicesEl.innerHTML = '<button class="btn gold" id="goOn">Continue</button>';
+        choicesEl.onclick = e => { e.stopPropagation(); if (e.target.closest('#goOn')) { choicesEl.innerHTML = ''; choicesEl.onclick = null; res(); } };
+      });
+    }
+
     let guard = 0, prevLine = null;
     // A choice with no speaker and no prompt borrows the dialogue line shown just before it.
     const borrows = x => x && x.type === 'choice' && !String(x.speaker || '').trim() && !String(x.prompt || '').trim();
@@ -918,6 +1026,19 @@ function playCutscene(id, st, opts = {}) {
             const sub = o.steps && o.steps.length ? await runList(o.steps) : null;
             r = route(sub || o.then);
           }
+        } else if (s.type === 'video') {
+          skipping = false;
+          if (s.twister) await timeTwister(s); else await plainVideo(s);
+        } else if (s.type === 'dice') {
+          skipping = false;
+          showInfo('', fillText(s.prompt, st) || 'Roll the dice!');
+          const n = await rollDie('Roll'); st.lastRoll = n;
+          const o = (s.outcomes || []).find(x => n >= num(x.from) && n <= num(x.to));
+          showInfo('', `You rolled ${n}.`); await sleepMs(500); choicesEl.innerHTML = '';
+          if (o) { const sub = o.steps && o.steps.length ? await runList(o.steps) : null; r = route(sub || o.then); }
+        } else if (s.type === 'wait') {
+          skipping = false;
+          await countdown(s);
         } else if (s.type === 'effects') {
           const fx = applyEffects(s.effects, st);
           if (fx.cutscene) return { next: fx.cutscene };
@@ -957,8 +1078,8 @@ async function showLauncher() {
       ${games.length ? games.map(g => {
         const sv = saves.get(g.id);
         return `<div class="card">
-          <h3>${esc(g.name)}</h3>
-          <div class="muted small">Edited ${esc(ago(g.updated))}${sv ? ` · Run on day ${esc(sv.day)}` : ''}</div>
+          <h3>${esc(g.name)} <span class="gtag">${g.type === 'story' ? 'Story' : 'RPG'}</span></h3>
+          <div class="muted small">Edited ${esc(ago(g.updated))}${sv ? (sv.type === 'story' ? ' · Story in progress' : ` · Run on day ${esc(sv.day)}`) : ''}</div>
           <div class="row" style="margin-top:12px">
             <button class="btn gold" data-act="play" data-id="${esc(g.id)}">Play</button>
             <button class="btn" data-act="edit" data-id="${esc(g.id)}">Edit</button>
@@ -973,9 +1094,14 @@ async function showLauncher() {
 }
 
 async function newGame() {
-  const name = await askText('Name your game', 'My roguelike');
+  const type = await sheet({ title: 'New game', html: '<p class="muted">What kind of game?</p>', buttons: [
+    { label: '⚔ Classic RPG — days, battles, items', cls: 'gold', value: 'rpg' },
+    { label: '📖 Interactive Story — hubs, levels, dice', cls: 'gold', value: 'story' },
+    { label: 'Cancel', value: null }] });
+  if (!type) return;
+  const name = await askText('Name your game', type === 'story' ? 'My story' : 'My roguelike');
   if (!name) return;
-  const g = defaultGame(name);
+  const g = type === 'story' ? defaultStory(name) : defaultGame(name);
   await DB.put('games', g);
   openEditor(g.id);
 }
@@ -1105,10 +1231,11 @@ function condsUI(path, title) {
     else if (c.type === 'flag') fields = F(null, p + '.flag', { list: 'flagList', ph: 'flag name' }) + SEL(null, p + '.is', [['set', 'is on'], ['unset', 'is off']]);
     else if (c.type === 'hasItem') fields = SEL(null, p + '.item', itemOpts()) + SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 });
     else if (c.type === 'equipped') fields = SEL(null, p + '.item', [...itemOpts('weapons'), ...itemOpts('armour')].filter(o => o[0]));
+    else if (c.type === 'levelDone') fields = SEL(null, p + '.level', allLevels().map(l => [l.id, l.name]).concat(allLevels().length ? [] : [['', '(no levels)']]));
     else if (c.type === 'lastAttack') fields = F(null, p + '.name', { ph: 'attack name' });
     else if (c.type === 'chance') fields = F(null, p + '.value', { num: 1 }) + '<span class="unit">% chance</span>';
     else fields = SEL(null, p + '.op', OPS) + F(null, p + '.value', { num: 1 }) + (c.type === 'hour' ? '<span class="unit">(0–24)</span>' : '');
-    return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(CONDS).map(([k, v]) => [k, v.label]), { kind: 'cond' })}${xBtn(path + '.list', i)}</div><div class="cf">${fields}</div></div>`;
+    return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(CONDS).filter(([k]) => !isStory() || STORY_CONDS.includes(k)).map(([k, v]) => [k, v.label]), { kind: 'cond' })}${xBtn(path + '.list', i)}</div><div class="cf">${fields}</div></div>`;
   }).join('');
   return `<div class="cbox"><div class="chead"><b>${esc(title)}</b>${g.list.length > 1 ? SEL(null, path + '.mode', [['all', 'all are true'], ['any', 'any is true']]) : ''}</div>
     ${rows || '<div class="muted small">No conditions — always.</div>'}
@@ -1128,7 +1255,7 @@ function effectsUI(path, title = 'Effects') {
     else if (e.type === 'giveItem' || e.type === 'takeItem') fields = SEL(null, p + '.item', itemOpts()) + F(null, p + '.value', { num: 1 }) + '<span class="unit">×</span>';
     else if (e.type === 'wild') fields = SEL(null, p + '.wild', wildOpts());
     else if (e.type === 'cutscene') fields = SEL(null, p + '.cutscene', csOpts('— choose —'));
-    return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(EFFECTS).map(([k, v]) => [k, v.label]), { kind: 'eff' })}${xBtn(path, i)}</div><div class="cf">${fields}</div></div>`;
+    return `<div class="crow"><div class="ctop">${SEL(null, p + '.type', Object.entries(EFFECTS).filter(([k]) => !isStory() || STORY_EFFECTS.includes(k)).map(([k, v]) => [k, v.label]), { kind: 'eff' })}${xBtn(path, i)}</div><div class="cf">${fields}</div></div>`;
   }).join('');
   return `<div class="cbox"><div class="chead"><b>${esc(title)}</b></div>${rows || '<div class="muted small">None.</div>'}
     <button class="btn small" data-act="addTo" data-path="${esc(path)}" data-tpl="eff">+ Effect</button></div>`;
@@ -1166,7 +1293,7 @@ const datalists = () => `<datalist id="flagList">${collect('flag').map(f => `<op
 async function openEditor(id) {
   const g = await DB.get('games', id); if (!g) return showLauncher();
   G = normalise(g);
-  mediaFolder = ''; mSel = null; nav = [{ p: 'world' }]; syncNav();
+  mediaFolder = ''; mSel = null; nav = [{ p: isStory() ? 'hubs' : 'world' }]; syncNav();
   await loadMedia(G.id);
   renderEditor(); window.scrollTo(0, 0);
 }
@@ -1318,7 +1445,7 @@ function tabCutscenes() {
 function targetOpts(labels) {
   return [['next', 'Continue'], ['end', 'End cutscene'], ...labels.map(l => ['label:' + l, `Go to label “${l}”`])];
 }
-const addStepRow = listPath => `<div class="addgrid">${STEP_TYPES.map(([t, l]) => `<button class="btn small" data-act="addStep" data-path="${esc(listPath)}" data-t="${t}">${l}</button>`).join('')}</div>`;
+const addStepRow = listPath => `<div class="addgrid">${stepTypes().map(([t, l]) => `<button class="btn small" data-act="addStep" data-path="${esc(listPath)}" data-t="${t}">${l}</button>`).join('')}</div>`;
 // One step card. listPath is the array it lives in; labels are the ones it can jump to (this list and the lists around it).
 function stepUI(s, i, listPath, labels, n) {
   const p = `${listPath}.${i}`;
@@ -1360,7 +1487,32 @@ function stepUI(s, i, listPath, labels, n) {
       ${labels.length ? '' : '<p class="muted small">Add a Label step to have somewhere to jump to.</p>'}`;
   } else if (s.type === 'label') {
     body = `${F('Label name', p + '.name', { rr: 1 })}<p class="muted small">A marker that choices and “If” steps can jump to.</p>`;
-  } else body = '<p class="muted small" style="margin:0">The cutscene stops here.</p>';
+  } else if (s.type === 'video') {
+    const D = (G.story || {}).dice || { seconds: 3, speeds: [] };
+    body = `${mediaBtn('Video', p + '.media', 'screen')}
+      ${F('Text shown with it (optional)', p + '.text', { area: 1, rows: 2, ph: s.twister ? 'Time Twister! Roll 1–5 to play, 6 to move on.' : '' })}
+      ${CHK('⏱ Time Twister', p + '.twister')}
+      ${s.twister ? `<p class="muted small">The player rolls a dice. 1–5 plays the video for a few seconds at ${D.speeds.slice(0, 5).map((v, k) => `${k + 1}=${v}×`).join(', ')}, then they roll again. A 6 moves on. Speeds are set in Rules → Dice.</p>
+        ${F(`Seconds per roll (blank = ${num(D.seconds, 3)})`, p + '.seconds', { ph: String(num(D.seconds, 3)) })}` : '<p class="muted small">Plays once, then the level carries on (tap to skip).</p>'}`;
+  } else if (s.type === 'dice') {
+    const covered = new Set(); (s.outcomes || []).forEach(o => { for (let k = Math.max(1, num(o.from)); k <= Math.min(6, num(o.to)); k++) covered.add(k); });
+    const missing = [1, 2, 3, 4, 5, 6].filter(k => !covered.has(k));
+    body = `${F('Prompt', p + '.prompt', { ph: 'Roll the dice!' })}
+      ${(s.outcomes || []).map((o, k) => {
+        const op = `${p}.outcomes.${k}`, sub = o.steps || (o.steps = []);
+        const subLabels = [...labels, ...sub.filter(x => x.type === 'label').map(x => x.name)];
+        return `<div class="opt"><div class="ctop"><b>Roll ${num(o.from)}${num(o.to) !== num(o.from) ? '–' + num(o.to) : ''}</b>${xBtn(p + '.outcomes', k)}</div>
+          <div class="grid2">${F('From', op + '.from', { num: 1, rr: 1 })}${F('To', op + '.to', { num: 1, rr: 1 })}</div>
+          ${SECT('path-' + o.id, `Path for this roll${sub.length ? ' · ' + sub.length + ' step' + (sub.length === 1 ? '' : 's') : ''}`, sub.length ? '' : 'Steps here play only on this roll.',
+            sub.map((x, j) => stepUI(x, j, op + '.steps', subLabels, sub.length)).join('') + addStepRow(op + '.steps'), 'path')}
+          ${SEL(sub.length ? 'After its path' : 'Then', op + '.then', targetOpts(labels))}</div>`;
+      }).join('')}
+      ${missing.length ? `<p class="warn">No outcome for ${missing.join(', ')} — those rolls just carry on.</p>` : ''}
+      <button class="btn small" data-act="addTo" data-path="${p}.outcomes" data-tpl="outcome">+ Outcome</button>`;
+  } else if (s.type === 'wait') {
+    body = `<div class="grid2">${F('Seconds', p + '.seconds', { num: 1 })}${F('Text (optional)', p + '.text', { ph: 'Wait…' })}</div>
+      ${CHK('Carry on automatically when it reaches 0', p + '.auto')}`;
+  } else body = isStory() ? '<p class="muted small" style="margin:0">The level ends here and counts as completed.</p>' : '<p class="muted small" style="margin:0">The cutscene stops here.</p>';
   return `<div class="step s-${s.type}"><div class="shead"><span class="badge">${esc(STEP_NAME[s.type])}</span><span class="sn">#${i + 1}</span>${tools}</div>${body}</div>`;
 }
 function csDetail() {
@@ -1648,7 +1800,9 @@ function tabTime() {
 // Bottom bar: World · Enemies · Items · Scenes · Media · Rules. Pages open on a stack so Back returns
 // exactly where you were (scroll included); cross-links (Edit ›) jump between related things.
 // =====================================================================
-const SECTIONS = [['world', 'World', '🗺'], ['enemies', 'Enemies', '⚔'], ['items', 'Items', '◆'], ['scenes', 'Scenes', '🎬'], ['media', 'Media', '🖼'], ['rules', 'Rules', '⚙']];
+const RPG_SECTIONS = [['world', 'World', '🗺'], ['enemies', 'Enemies', '⚔'], ['items', 'Items', '◆'], ['scenes', 'Scenes', '🎬'], ['media', 'Media', '🖼'], ['rules', 'Rules', '⚙']];
+const STORY_SECTIONS = [['hubs', 'Hubs', '🗺'], ['media', 'Media', '🖼'], ['rules', 'Rules', '⚙']];
+const sections = () => (isStory() ? STORY_SECTIONS : RPG_SECTIONS);
 let nav = [{ p: 'world' }];
 const route = () => nav[nav.length - 1];
 function syncNav() { const r = route(); editCs = r.p === 'scene' ? r.id : null; editEnemy = r.p === 'enemy' ? r.id : null; editItem = r.p === 'item' ? r.id : null; mSel = null; }
@@ -1656,7 +1810,7 @@ function go(r) { route().scroll = window.scrollY; nav.push(r); syncNav(); render
 function back() { if (nav.length < 2) return; nav.pop(); syncNav(); renderEditor(); window.scrollTo(0, route().scroll || 0); }
 function openSection(p) { nav = [{ p }]; syncNav(); renderEditor(); window.scrollTo(0, 0); }
 function replaceRoute(r) { nav[nav.length - 1] = r; syncNav(); renderEditor(); window.scrollTo(0, 0); }
-const sectionOf = p => ({ place: 'world', enemy: 'enemies', item: 'items', scene: 'scenes' }[p] || p);
+const sectionOf = p => ({ place: 'world', enemy: 'enemies', item: 'items', scene: 'scenes', hub: 'hubs', level: 'hubs' }[p] || p);
 
 // ---- small building blocks ----
 function subtabs(list) {
@@ -1896,6 +2050,12 @@ function pageRules() {
 // ---- Search ----
 function searchIndex() {
   const out = [];
+  if (isStory()) {
+    G.hubs.forEach(h => { out.push([h.name, T().hub, goAttrs('hub', h.id)]); h.levels.forEach(l => out.push([l.name, `${T().level} · ${h.name}`, goAttrs('level', l.id)])); });
+    [['Game name', 'game'], ['Dice & Time Twister', 'dice'], ['Names', 'names']].forEach(([n, sub]) => out.push([n, 'Rules', goAttrs('rules', undefined, sub)]));
+    [...MEDIA.values()].forEach(m => out.push([m.name, 'Media · ' + m.kind, `data-act="mediaGo" data-id="${esc(m.id)}"`]));
+    return out;
+  }
   out.push([G.home.name, 'Place', goAttrs('place', 'home')], [G.town.name, 'Place', goAttrs('place', 'town')], ['Day & night', 'Place', goAttrs('place', 'day')],
     [G.shop.name, 'Town', goAttrs('place', 'town', 'shop')], [G.workshop.name, 'Town', goAttrs('place', 'town', 'workshop')]);
   G.wilds.forEach(w => out.push([w.name, 'Wild location', goAttrs('place', w.id)]));
@@ -1921,21 +2081,90 @@ async function openSearch() {
     } });
   if (!v || typeof v !== 'object') return;
   if (v.sact === 'mediaGo') { const m = MEDIA.get(v.id); mediaFolder = (m && m.folder) || ''; openSection('media'); return mediaInfo(v.id); }
-  nav = SECTIONS.some(x => x[0] === v.p) ? [{ p: v.p, sub: v.sub }] : [{ p: sectionOf(v.p) }, { p: v.p, id: v.id, sub: v.sub }];
+  nav = sections().some(x => x[0] === v.p) ? [{ p: v.p, sub: v.sub }] : [{ p: sectionOf(v.p) }, { p: v.p, id: v.id, sub: v.sub }];
   syncNav(); renderEditor(); window.scrollTo(0, 0);
 }
 
+// =====================================================================
+// STORY EDITOR: Hubs → hub (Levels / Setup / Intro) → level (Steps / Setup); Rules (Game / Dice / Names)
+// =====================================================================
+const T = () => G.story.terms;
+const hubKeysAvailable = h => h.levels.reduce((t, l) => t + Math.max(0, num(l.keys, 1)), 0);
+function hubPath(id) { const i = G.hubs.findIndex(h => h.id === id); return i < 0 ? null : `hubs.${i}`; }
+function levelLoc(id) { for (let i = 0; i < G.hubs.length; i++) { const j = G.hubs[i].levels.findIndex(l => l.id === id); if (j >= 0) return { hi: i, li: j, hub: G.hubs[i], level: G.hubs[i].levels[j], path: `hubs.${i}.levels.${j}` }; } return null; }
+function pageHubs() {
+  return `<div class="sec"><p class="muted" style="margin:0 0 8px">Players work through the ${esc(T().hub.toLowerCase())}s in order. Finishing ${esc(T().level.toLowerCase())}s earns that ${esc(T().hub.toLowerCase())}’s ${esc(T().keys.toLowerCase())}; enough ${esc(T().keys.toLowerCase())} open the gate to the next one.</p><div class="cards2">
+    ${G.hubs.map((h, i) => `<div class="navrow">${navCard(refThumb(stablePick(h.media), '<span class="th ph">🗺</span>'), `${i + 1}. ${h.name}`,
+        `${plural(h.levels.length, T().level.toLowerCase())} · ${i < G.hubs.length - 1 ? `gate needs ${num(h.keysNeeded)} of ${hubKeysAvailable(h)} ${esc(T().keys.toLowerCase())}` : 'final ' + esc(T().hub.toLowerCase())}`, goAttrs('hub', h.id))}
+        <span class="tools"><button data-act="move" data-path="hubs" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button data-act="move" data-path="hubs" data-i="${i}" data-dir="1" ${i === G.hubs.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span></div>`).join('') || '<p class="muted">No hubs yet.</p>'}
+    <button class="btn gold" data-act="newHub">+ New ${esc(T().hub.toLowerCase())}</button></div></div>`;
+}
+function pageHub(id) {
+  const hp = hubPath(id); if (!hp) { nav.pop(); syncNav(); return pageHubs(); }
+  const h = getPath(G, hp), idx = G.hubs.indexOf(h), next = G.hubs[idx + 1];
+  const sub = subtabs([['levels', `${T().level}s · ${h.levels.length}`], ['setup', 'Setup'], ['intro', `Intro · ${h.introSteps.length}`]]);
+  const r = route().sub;
+  if (r === 'setup') {
+    const avail = hubKeysAvailable(h);
+    return sub + SECT('hub-setup', h.name, '', `${F('Name', hp + '.name', { rr: 1 })}${F('Description', hp + '.description', { area: 1 })}${mediaBtn(`${T().hub} screen image / video`, hp + '.media', 'screen')}`) +
+      SECT('hub-gate', next ? `Gate to ${next.name}` : 'Final ' + T().hub.toLowerCase(), next ? `How many of this ${T().hub.toLowerCase()}’s ${T().keys.toLowerCase()} the player needs to go on. ${T().level}s here give ${avail} in total.` : `There’s no ${T().hub.toLowerCase()} after this one. Add another to make a gate.`,
+        next ? `${F(`${T().keys} needed`, hp + '.keysNeeded', { num: 1, rr: 1 })}${num(h.keysNeeded) > avail ? `<p class="warn">Only ${avail} ${esc(T().keys.toLowerCase())} can be earned here — the gate could never open.</p>` : ''}
+          ${F('Gate text (optional)', hp + '.gateText', { ph: `The gate to ${next.name} opens…` })}` : '') +
+      `<div class="sec row"><button class="btn small danger" data-act="delHub" data-id="${esc(h.id)}">Delete ${esc(h.name)}</button></div>`;
+  }
+  if (r === 'intro') {
+    const L = hp + '.introSteps', labels = h.introSteps.filter(x => x.type === 'label').map(x => x.name);
+    return sub + `<div class="sec"><p class="muted" style="margin:0">Plays the first time the player arrives in ${esc(h.name)}. Optional.</p>${h.introSteps.length ? `<button class="btn small gold" style="margin-top:8px" data-act="previewSteps" data-path="${esc(L)}">▶ Preview</button>` : ''}</div>
+      ${h.introSteps.map((x, i) => stepUI(x, i, L, labels, h.introSteps.length)).join('')}<div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>`;
+  }
+  return sub + `<div class="sec"><div class="cards2">${h.levels.map((l, i) => `<div class="navrow">${navCard(refThumb(stablePick(l.media), '<span class="th ph">▶</span>'), l.name,
+      `${plural(l.steps.length, 'step')} · gives ${num(l.keys, 1)} ${esc((num(l.keys, 1) === 1 ? T().key : T().keys).toLowerCase())}`, goAttrs('level', l.id))}
+      <span class="tools"><button data-act="move" data-path="${hp}.levels" data-i="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button><button data-act="move" data-path="${hp}.levels" data-i="${i}" data-dir="1" ${i === h.levels.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button></span></div>`).join('') || '<p class="muted">No levels yet.</p>'}
+    <button class="btn gold" data-act="newLevel" data-path="${hp}.levels">+ New ${esc(T().level.toLowerCase())}</button></div>
+    ${next ? `<p class="muted small" style="margin:10px 0 0">🔑 ${hubKeysAvailable(h)} available here · gate to ${esc(next.name)} needs ${num(h.keysNeeded)}</p>` : ''}</div>`;
+}
+function pageLevel(id) {
+  const loc = levelLoc(id); if (!loc) { nav.pop(); syncNav(); return pageHubs(); }
+  const l = loc.level, p = loc.path, L = p + '.steps';
+  const tools = `<div class="toolrow"><button class="btn small gold" data-act="previewSteps" data-path="${esc(L)}">▶ Play ${esc(T().level.toLowerCase())}</button><button class="btn small" data-act="dupLevel" data-id="${esc(id)}">Duplicate</button><button class="btn small danger" data-act="delLevel" data-id="${esc(id)}">Delete</button></div>`;
+  const sub = subtabs([['steps', `Steps · ${l.steps.length}`], ['setup', 'Setup']]);
+  if (route().sub === 'setup') return tools + sub + SECT('lvl-setup', l.name, `In ${loc.hub.name}.`, `${F('Name', p + '.name', { rr: 1 })}${F('Description (shown on its card)', p + '.description', { area: 1, rows: 2 })}
+      ${mediaBtn('Card image / video', p + '.media', 'screen')}
+      ${F(`${T().keys} given when finished`, p + '.keys', { num: 1, rr: 1 })}
+      <p class="muted small">${esc(T().keys)} are given the first time the ${esc(T().level.toLowerCase())} is finished. Replays give none.</p>`);
+  const labels = l.steps.filter(x => x.type === 'label').map(x => x.name);
+  return tools + sub + `<div class="sec"><p class="muted small" style="margin:0">Tip: a Choice without a speaker or prompt reuses the dialogue just before it. Write {roll} to show the last dice roll.</p></div>
+    ${l.steps.map((x, i) => stepUI(x, i, L, labels, l.steps.length)).join('')}<div class="sec"><h3>Add a step</h3>${addStepRow(L)}</div>`;
+}
+function pageStoryRules() {
+  const sub = subtabs([['game', 'Game'], ['dice', 'Dice'], ['names', 'Names']]);
+  const r = route().sub, D = G.story.dice;
+  if (r === 'dice') return sub + SECT('dice', '⏱ Time Twister', 'For video steps with Time Twister on: what speed each roll plays at, and for how long before the next roll. A 6 always moves on.',
+      `<div class="grid3">${[0, 1, 2, 3, 4].map(k => F(`Roll ${k + 1} speed ×`, `story.dice.speeds.${k}`, { num: 1 })).join('')}${F('Seconds per roll', 'story.dice.seconds', { num: 1 })}</div>
+      <p class="muted small">1 = normal speed, 0.5 = half speed, 2 = double. iPhone keeps voices at their normal pitch.</p>`);
+  if (r === 'names') return sub + SECT('snames', 'Words used in the game', '', `<div class="grid2">${F('Key', 'story.terms.key', { rr: 1 })}${F('Keys', 'story.terms.keys', { rr: 1 })}${F('Hub', 'story.terms.hub', { rr: 1 })}${F('Level', 'story.terms.level', { rr: 1 })}</div>`);
+  return sub + SECT('sgame', 'Game', 'Shown on your launcher.', `${F('Game name', 'name')}${F('Description (optional)', 'description', { area: 1 })}`);
+}
 function pageTitle() {
   const r = route();
+  if (r.p === 'hub') return ((G.hubs || []).find(h => h.id === r.id) || {}).name || 'Hub';
+  if (r.p === 'level') return (levelLoc(r.id) || { level: {} }).level.name || 'Level';
   if (r.p === 'place') return r.id === 'home' ? G.home.name : r.id === 'town' ? G.town.name : r.id === 'day' ? 'Day & night' : ((G.wilds.find(w => w.id === r.id) || {}).name || 'Place');
   if (r.p === 'enemy') return (enemyById(r.id) || {}).name || 'Enemy';
   if (r.p === 'item') return (itemById(r.id) || {}).name || 'Item';
   if (r.p === 'scene') return (findCs(r.id) || {}).name || 'Scene';
-  return (SECTIONS.find(s2 => s2[0] === r.p) || [0, G.name])[1];
+  return (sections().find(s2 => s2[0] === r.p) || [0, G.name])[1];
 }
 function editorBody() {
   termFix();
   const r = route();
+  if (isStory()) switch (r.p) {
+    case 'hub': return pageHub(r.id);
+    case 'level': return pageLevel(r.id);
+    case 'media': return tabMedia();
+    case 'rules': return pageStoryRules();
+    default: return pageHubs();
+  }
   switch (r.p) {
     case 'place': return pagePlace(r.id);
     case 'enemies': return pageEnemies();
@@ -1961,7 +2190,7 @@ function renderEditor() {
       <button class="btn small gold icon" data-act="playThis" aria-label="Play this game">▶</button>
     </div>
     <div id="edBody">${editorBody()}</div>${datalists()}
-    <nav class="bnav">${SECTIONS.map(([k, l, ic]) => `<button data-act="nav" data-p="${k}" aria-current="${k === sec}"><span>${ic}</span>${esc(l)}</button>`).join('')}</nav>`;
+    <nav class="bnav">${sections().map(([k, l, ic]) => `<button data-act="nav" data-p="${k}" aria-current="${k === sec}"><span>${ic}</span>${esc(l)}</button>`).join('')}</nav>`;
   window.scrollTo(0, scroll);
 }
 const rerender = () => { if (G && document.getElementById('edBody')) renderEditor(); };
@@ -2087,7 +2316,7 @@ async function mediaInfo(id) {
 async function insertStep(path, at) {
   const list = getPath(G, path); if (!list) return;
   const c = findCs(editCs) || { steps: list };
-  const t = await sheet({ title: 'Add a step', html: `<div class="addgrid">${STEP_TYPES.map(([k, l]) => `<button class="btn" data-val="${k}">${l}</button>`).join('')}</div>`, buttons: [{ label: 'Cancel', value: null }] });
+  const t = await sheet({ title: 'Add a step', html: `<div class="addgrid">${stepTypes().map(([k, l]) => `<button class="btn" data-val="${k}">${l}</button>`).join('')}</div>`, buttons: [{ label: 'Cancel', value: null }] });
   if (!t) return;
   list.splice(at, 0, stepTpl(t, c)); scheduleSave(); rerender();
 }
@@ -2096,6 +2325,16 @@ function newCutscene(name) {
   c.steps.push(stepTpl('line', c));
   G.cutscenes.push(c); scheduleSave();
   return c;
+}
+// Play a level or hub intro from the editor; nothing is saved.
+async function previewSteps(steps) {
+  if (!steps || !steps.length) return toast('Add some steps first');
+  if (saveTimer) await flushSave();
+  const st = storyRun(); st.preview = true;
+  WATCH_ST = st;
+  await playCutscene({ steps }, st, { preview: true });
+  WATCH_ST = null;
+  toast('Preview ended — nothing was saved');
 }
 async function preview(id) {
   if (!findCs(id)) return toast('Choose a cutscene first');
@@ -2184,6 +2423,7 @@ async function openPlay(id) {
   G = normalise(g);
   await loadMedia(G.id);
   const existing = await DB.get('saves', id);
+  if (isStory()) return openStory(existing);
   if (existing) {
     const c = await sheet({ title: G.name, html: `<p class="muted">You have a run in progress: day ${esc(existing.day)}, ${esc(fmtHour(existing.hour))}.</p>`,
       buttons: [{ label: 'Continue', cls: 'gold', value: 'c' }, { label: 'Start a new run', value: 'n' }, { label: 'Cancel', value: null }] });
@@ -2192,6 +2432,92 @@ async function openPlay(id) {
     if (!(await ask('Start over?', 'Your current run will be replaced.', 'Start new run', 'danger'))) return;
   }
   startNewRun();
+}
+// =====================================================================
+// STORY PLAYER: hub screen → levels → keys → gate → next hub
+// =====================================================================
+function storyRun() {
+  return { gameId: G.id, type: 'story', hub: (G.hubs[0] || {}).id || '', unlocked: G.hubs[0] ? [G.hubs[0].id] : [], keys: {}, done: {}, flags: {}, lastRoll: 0, seenHub: {} };
+}
+function storyReconcile() {
+  const ids = new Set(G.hubs.map(h => h.id));
+  S.keys = S.keys || {}; S.done = S.done || {}; S.flags = S.flags || {}; S.seenHub = S.seenHub || {};
+  S.unlocked = (S.unlocked || []).filter(x => ids.has(x));
+  if (G.hubs[0] && !S.unlocked.includes(G.hubs[0].id)) S.unlocked.unshift(G.hubs[0].id);
+  // Keys come from finished levels, so recount them (levels may have been edited, moved or deleted).
+  S.keys = {};
+  G.hubs.forEach(h => h.levels.forEach(l => { if (S.done[l.id]) S.keys[h.id] = (S.keys[h.id] || 0) + Math.max(0, num(l.keys, 1)); }));
+  if (!ids.has(S.hub)) S.hub = S.unlocked[S.unlocked.length - 1] || '';
+}
+async function openStory(existing) {
+  if (!G.hubs.length) { toast('Add a hub in the editor first'); return showLauncher(); }
+  if (existing && existing.type === 'story') {
+    const n = Object.keys(existing.done || {}).length;
+    const c = await sheet({ title: G.name, html: `<p class="muted">You’re part way through: ${plural(n, T().level.toLowerCase())} finished.</p>`,
+      buttons: [{ label: 'Continue', cls: 'gold', value: 'c' }, { label: 'Start again', value: 'n' }, { label: 'Cancel', value: null }] });
+    if (!c) return;
+    if (c === 'c') { S = existing; storyReconcile(); await saveRun(); return enterHub(S.hub); }
+    if (!(await ask('Start again?', 'Your progress in this story will be replaced.', 'Start again', 'danger'))) return;
+  }
+  S = storyRun(); await saveRun(); enterHub(S.hub);
+}
+async function enterHub(hubId) {
+  const h = G.hubs.find(x => x.id === hubId); if (!h) return showLauncher();
+  S.hub = h.id;
+  if (!S.seenHub[h.id] && h.introSteps.length) {
+    S.seenHub[h.id] = true; await saveRun();
+    renderHub();
+    await playCutscene({ steps: h.introSteps }, S);
+  }
+  S.seenHub[h.id] = true; await saveRun();
+  renderHub();
+}
+function renderHub() {
+  const h = G.hubs.find(x => x.id === S.hub); if (!h) return;
+  const idx = G.hubs.indexOf(h), next = G.hubs[idx + 1], have = num(S.keys[h.id]), need = num(h.keysNeeded);
+  const tr = T(), keyWord = n => esc((n === 1 ? tr.key : tr.keys).toLowerCase());
+  const open = next && have >= need, nextUnlocked = next && S.unlocked.includes(next.id);
+  const chips = S.unlocked.length > 1 ? `<div class="hubchips">${G.hubs.filter(x => S.unlocked.includes(x.id)).map(x => `<button class="chip${x.id === h.id ? ' on' : ''}" data-act="goHub" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div>` : '';
+  const levels = h.levels.map(l => {
+    const d = !!S.done[l.id];
+    return `<button class="lvl${d ? ' done' : ''}" data-act="playLevel" data-id="${esc(l.id)}">${refThumb(stablePick(l.media), '<span class="th ph">▶</span>')}
+      <span class="grow"><b>${esc(l.name)}</b>${l.description ? `<span class="muted small">${esc(l.description)}</span>` : ''}
+      <span class="lk">${d ? '✓ Done · play again' : `🔑 +${num(l.keys, 1)} ${keyWord(num(l.keys, 1))}`}</span></span></button>`;
+  }).join('') || `<p class="muted">No ${esc(tr.level.toLowerCase())}s here yet.</p>`;
+  const gate = next ? `<div class="gate${open ? ' open' : ''}">
+      <div><b>${open ? '🔓' : '🔒'} Gate to ${esc(next.name)}</b><div class="muted small">${open ? (h.gateText ? esc(h.gateText) : 'The way is open.') : `Needs ${need} ${keyWord(need)} — you have ${have}.`}</div></div>
+      <button class="btn ${open ? 'gold' : ''}" data-act="gate" ${open ? '' : 'disabled'}>${nextUnlocked ? 'Go' : 'Open'}</button></div>`
+    : (h.levels.length && h.levels.every(l => S.done[l.id]) ? `<div class="gate open"><b>🏁 You’ve finished every ${esc(tr.level.toLowerCase())} here.</b></div>` : '');
+  app.innerHTML = `<div class="hud storyhud"><span>${esc(tr.hub)} ${idx + 1}</span><span class="keys">🔑 ${have}${next ? ' / ' + need : ''}</span></div>${chips}
+    <div class="place fade${screenMedia(h.media) ? ' hasm' : ''}">${screenMedia(h.media)}<div class="ptext"><h2>${esc(h.name)}</h2>${h.description ? `<p class="muted">${esc(h.description)}</p>` : ''}</div></div>
+    <div class="menu fade levels">${levels}${gate}</div>
+    <div class="foot"><button class="btn small" data-act="pause">☰ Menu</button></div>`;
+}
+async function playLevel(id) {
+  const loc = levelLoc(id); if (!loc) return;
+  const first = !S.done[id];
+  S.lastRoll = 0;
+  await playCutscene({ steps: loc.level.steps }, S);
+  const keys = Math.max(0, num(loc.level.keys, 1)), tr = T();
+  if (first) { S.done[id] = true; S.keys[loc.hub.id] = num(S.keys[loc.hub.id]) + keys; }
+  await saveRun();
+  const idx = G.hubs.indexOf(loc.hub), next = G.hubs[idx + 1];
+  const nowOpen = first && next && num(S.keys[loc.hub.id]) >= num(loc.hub.keysNeeded) && num(S.keys[loc.hub.id]) - keys < num(loc.hub.keysNeeded);
+  await sheet({ title: `${tr.level} complete`, html: `<div class="lvldone"><div class="big">${first && keys ? '🔑'.repeat(Math.min(keys, 5)) : '✓'}</div>
+      <p>${first ? (keys ? `You earned ${keys} ${esc((keys === 1 ? tr.key : tr.keys).toLowerCase())}.` : 'Finished!') : 'Played again — no new keys this time.'}</p>
+      ${nowOpen ? `<p class="gold-t">🔓 The gate to ${esc(next.name)} is open!</p>` : ''}</div>`, buttons: [{ label: 'Continue', cls: 'gold', value: 1 }] });
+  renderHub();
+}
+async function storyPause() {
+  const c = await sheet({ title: 'Menu', buttons: [
+    { label: 'Resume', cls: 'gold', value: null },
+    { label: 'Start the story again', value: 'restart' },
+    { label: 'Edit this game', value: 'edit' },
+    { label: 'Quit to games', value: 'quit' },
+  ]});
+  if (c === 'restart') { if (await ask('Start again?', 'All progress in this story will be lost.', 'Start again', 'danger')) { S = storyRun(); await saveRun(); enterHub(S.hub); } }
+  else if (c === 'edit') { await saveRun(); const id = G.id; S = null; openEditor(id); }
+  else if (c === 'quit') { await saveRun(); showLauncher(); }
 }
 async function startNewRun() {
   S = makeRun(); snapshotDay(); await saveRun();
@@ -2839,6 +3165,7 @@ async function handbook() {
   if (v) { const e = enemyById(v); if (e) { await enemyInfo(e); return handbook(); } }
 }
 async function pause() {
+  if (isStory()) return storyPause();
   const c = await sheet({ title: 'Menu', buttons: [
     { label: 'Resume', cls: 'gold', value: null },
     { label: `Restart day ${S.day}`, value: 'day' },
@@ -2864,6 +3191,14 @@ app.addEventListener('click', async e => {
     case 'newGame': return newGame();
     case 'edit': return openEditor(id);
     case 'play': return openPlay(id);
+    case 'playLevel': return playLevel(id);
+    case 'goHub': return enterHub(id);
+    case 'gate': {
+      const h = G.hubs.find(x => x.id === S.hub), next = G.hubs[G.hubs.indexOf(h) + 1];
+      if (!next || num(S.keys[h.id]) < num(h.keysNeeded)) return;
+      if (!S.unlocked.includes(next.id)) S.unlocked.push(next.id);
+      return enterHub(next.id);
+    }
     case 'more': return moreMenu(id);
     // editor
     // ---- navigation ----
@@ -2871,7 +3206,7 @@ app.addEventListener('click', async e => {
     case 'back': return back();
     case 'go': {
       const p = b.dataset.p, sub = b.dataset.sub;
-      if (SECTIONS.some(x => x[0] === p)) { nav = [{ p, sub }]; syncNav(); renderEditor(); return window.scrollTo(0, 0); }
+      if (sections().some(x => x[0] === p)) { nav = [{ p, sub }]; syncNav(); renderEditor(); return window.scrollTo(0, 0); }
       return go({ p, id: id, sub });
     }
     case 'sub': route().sub = b.dataset.sub; renderEditor(); return window.scrollTo(0, 0);
@@ -2885,6 +3220,20 @@ app.addEventListener('click', async e => {
       setPath(G, path, c.id); scheduleSave(); return go({ p: 'scene', id: c.id });
     }
     case 'addEvent': { const ev = tpl('event'); ev.where = b.dataset.where; ev.name = `Event ${G.events.length + 1}`; G.events.push(ev); scheduleSave(); return rerender(); }
+    case 'newHub': { const h = hubTpl(`${T().hub} ${G.hubs.length + 1}`); G.hubs.push(h); scheduleSave(); return go({ p: 'hub', id: h.id, sub: 'setup' }); }
+    case 'delHub': {
+      const h = G.hubs.find(x => x.id === id); if (!h) return;
+      if (!(await ask(`Delete “${h.name}”?`, `Its ${h.levels.length} ${T().level.toLowerCase()}(s) go with it.`, 'Delete', 'danger'))) return;
+      G.hubs = G.hubs.filter(x => x.id !== id); scheduleSave(); return back();
+    }
+    case 'newLevel': { const list = getPath(G, path); const l = levelTpl(`${T().level} ${list.length + 1}`); list.push(l); scheduleSave(); return go({ p: 'level', id: l.id }); }
+    case 'dupLevel': { const loc = levelLoc(id); const c = reId(clone(loc.level)); c.name += ' copy'; loc.hub.levels.splice(loc.li + 1, 0, c); scheduleSave(); toast('Duplicated — you’re now editing the copy'); return replaceRoute({ p: 'level', id: c.id }); }
+    case 'delLevel': {
+      const loc = levelLoc(id); if (!loc) return;
+      if (!(await ask(`Delete “${loc.level.name}”?`, '', 'Delete', 'danger'))) return;
+      loc.hub.levels.splice(loc.li, 1); scheduleSave(); return back();
+    }
+    case 'previewSteps': return previewSteps(getPath(G, path));
     case 'newWild': { const w = tpl('wild'); w.encounters = []; w.boss = { enemy: '', chance: 15, prompt: '', repeat: false, conds: grp() }; G.wilds.push(w); scheduleSave(); return go({ p: 'place', id: w.id }); }
     case 'delWild': {
       const w = G.wilds.find(x => x.id === id); if (!w) return;
