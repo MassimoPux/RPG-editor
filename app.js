@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-21 · 35';
+const APP_VERSION = '2026-12-21 · 36';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -701,20 +701,22 @@ async function syncBackup(v) {
     const buf = await videoTrack(v.dataset.mid);
     if (gen !== v._gen || !v.isConnected || v.paused || !v.muted || !buf) return;
     const rate = v.playbackRate || 1, off = (v.currentTime || 0) % buf.duration;
-    const src = c.createBufferSource(); src.buffer = buf; src.loop = v.loop; src.playbackRate.value = rate; src.connect(c.destination);
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = loops(v); src.playbackRate.value = rate; src.connect(c.destination);
     src.start(0, off);
     v._snd = src; v._sndAt = { t: c.currentTime, off, rate, dur: buf.duration };
   } catch (e) {}
 }
 function followVideo(v) {
   if (v._follow) return; v._follow = true;
-  ['play', 'playing', 'pause', 'ratechange', 'seeked', 'ended', 'volumechange'].forEach(ev => v.addEventListener(ev, () => syncBackup(v)));
-  v.addEventListener('timeupdate', () => {          // drift check
+  ['play', 'pause', 'ratechange', 'volumechange'].forEach(ev => v.addEventListener(ev, () => { if (!(ev === 'pause' && v.ended && loops(v))) syncBackup(v); }));
+  const drift = () => {          // drift check (a loop's jump back lands where the looping sound already is)
     const a = v._sndAt, c = SFX.ctx; if (!v._snd || !a || !c) return;
     let d = Math.abs(((a.off + (c.currentTime - a.t) * a.rate) % a.dur) - v.currentTime);
     d = Math.min(d, a.dur - d);
     if (d > 0.25) syncBackup(v);
-  });
+  };
+  v.addEventListener('timeupdate', drift); v.addEventListener('seeked', drift);
+  v.addEventListener('playing', () => { if (!v._snd) syncBackup(v); });
 }
 function backupVideoSound(v) { followVideo(v); syncBackup(v); }
 // Called from inside a tap: lets the video play its own audio from now on (iOS allows it after a tap).
@@ -749,8 +751,63 @@ function resumeVideo(v) {
   syncBackup(v);
 }
 function stopVideo(v) { try { v.pause(); } catch (e) {} v._gen = (v._gen || 0) + 1; stopBackup(v); }
+// ---- Seamless video loops ----
+// A video's built-in loop stutters at the seam on iPhone (it stalls while it jumps back to the start).
+// Instead each stage video gets a hidden twin parked on its first frame. Just before the end the twin
+// starts playing on top, the real video jumps back underneath to catch up, and the twin hides again.
+const loops = v => (v._loop !== undefined ? v._loop : v.loop);
+function setLoop(v, on) { v._loop = !!on; v.loop = false; }
+function seamlessLoop(v) {
+  if (v._looper || v.dataset.twin) return;
+  v._looper = true;
+  if (v._loop === undefined) v._loop = v.loop;
+  v.loop = false;
+  const t = v.cloneNode(false);
+  t.removeAttribute('data-mid'); t.removeAttribute('autoplay'); t.dataset.twin = '1';
+  t.muted = true; t.loop = false; t.preload = 'auto';
+  t.style.position = 'absolute'; t.style.opacity = '0'; t.style.pointerEvents = 'none';
+  if (t.classList.contains('cover')) { t.style.inset = '0'; }
+  v.after(t);
+  const park = () => { try { t.pause(); t.currentTime = 0; } catch (e) {} };
+  t.play().then(park).catch(park);                       // warm it up so it starts instantly later
+  let handing = 0, shown = false, lastV = -1, moving = 0;
+  const finish = () => { handing = 0; shown = false; t.style.opacity = '0'; park(); };
+  t.addEventListener('playing', () => { if (handing) { t.style.opacity = '1'; shown = true; } });
+  v.addEventListener('pause', () => { if (handing && !v.ended) finish(); });
+  const jumpBack = () => {
+    if (!handing) return false;
+    v.currentTime = Math.max(0, (t.currentTime || 0) + 0.2 * (v.playbackRate || 1));   // land a little ahead; the twin catches up
+    v.play().catch(() => {});
+    return true;
+  };
+  v.addEventListener('ended', () => {
+    if (!loops(v) || v._hold) return;
+    if (!jumpBack()) { v.currentTime = 0; v.play().catch(() => {}); }
+  });
+  const tick = () => {
+    if (!v.isConnected) { t.remove(); return; }
+    requestAnimationFrame(tick);
+    const d = v.duration, rate = v.playbackRate || 1;
+    if (!d || !isFinite(d)) return;
+    if (!handing) {
+      if (loops(v) && !v.paused && !v._hold && (d - v.currentTime) / rate < 0.18 && d > 0.6) {
+        handing = performance.now();
+        t.playbackRate = rate; t.currentTime = 0;
+        t.play().catch(finish);
+      }
+      return;
+    }
+    t.playbackRate = rate;
+    moving = v.currentTime > lastV + 0.001 ? moving + 1 : 0; lastV = v.currentTime;
+    // Hand back once the real video is running again (not stalled after its jump) and the twin has reached it.
+    if (!v.paused && !v.seeking && v.currentTime < d - 0.3 && shown && moving >= 2 && t.currentTime >= v.currentTime - 0.02) finish();
+    else if (performance.now() - handing > 1500) { if (v.currentTime > d - 0.3) { v.currentTime = t.currentTime; v.play().catch(() => {}); } finish(); }
+  };
+  requestAnimationFrame(tick);
+}
 new MutationObserver(list => {
   for (const r of list) {
+    r.addedNodes.forEach(n => { if (n.nodeType !== 1) return; (n.matches('.stg video') ? [n] : n.querySelectorAll('.stg video')).forEach(seamlessLoop); });
     r.addedNodes.forEach(n => { if (n.nodeType !== 1) return; (n.matches('video[data-mid]') ? [n] : n.querySelectorAll('video[data-mid]')).forEach(startVideoSound); });
     r.removedNodes.forEach(n => { if (n.nodeType !== 1) return; (n.tagName === 'VIDEO' ? [n] : n.querySelectorAll('video')).forEach(stopVideo); });
   }
@@ -901,7 +958,7 @@ function playCutscene(id, st, opts = {}) {
     const ov = document.createElement('div');
     ov.className = 'cs';
     ov.innerHTML = `<div class="cs-media stg"></div>
-      <div class="cs-top">${opts.preview ? '<span class="cs-tag">Preview</span>' : '<span></span>'}<button class="cs-skip">Skip ⏭</button></div>
+      <div class="cs-top">${opts.preview ? '<button class="cs-exit">✕ Exit preview</button>' : '<span></span>'}<button class="cs-skip">Skip ⏭</button></div>
       <div class="cs-bottom"><div class="cs-choices"></div>
         <div class="cs-box"><div class="cs-name"></div><div class="cs-text"></div><div class="cs-more">▼</div></div></div>`;
     document.body.appendChild(ov);
@@ -935,7 +992,16 @@ function playCutscene(id, st, opts = {}) {
       });
     }
     const waitTap = () => new Promise(r => { onTap = r; });
+    let aborted = false;
+    function exitNow() {                     // leave a preview straight away, wherever it is
+      if (aborted) return; aborted = true;
+      clearInterval(typing); onTap = null; choicesEl.onclick = null;
+      ov.querySelectorAll('video').forEach(v => { quietVideo(v); });
+      ov.classList.add('out');
+      setTimeout(() => { ov.remove(); resolve({ exited: true }); }, 150);
+    }
     ov.addEventListener('click', e => {
+      if (e.target.closest('.cs-exit')) { e.stopPropagation(); return exitNow(); }
       if (!e.target.isConnected || e.target.closest('.cs-choices')) return;
       if (e.target.closest('.cs-skip')) { skipping = true; if (finishType) finishType(); if (onTap) { const f = onTap; onTap = null; f(); } return; }
       if (finishType) return finishType();
@@ -977,10 +1043,10 @@ function playCutscene(id, st, opts = {}) {
       await sleepMs(30);                       // let the video element start, then hold it
       const v = mediaEl.querySelector('video');
       if (!v) { showInfo('', 'Time Twister needs a video.'); await waitTap(); return; }
-      v.loop = true; quietVideo(v); v.currentTime = 0;
+      setLoop(v, true); quietVideo(v); v.currentTime = 0;
       const D = G.story.dice, secs = Math.max(0.5, num(s.seconds === '' || s.seconds == null ? D.seconds : s.seconds, 3));
       showInfo('', fillText(s.text, st) || 'Time Twister! Roll 1–5 to play the video (higher is faster). Roll a 6 to move on.');
-      for (let rolls = 0; rolls < 500; rolls++) {
+      for (let rolls = 0; rolls < 500 && !aborted; rolls++) {
         const n = await rollDie(rolls ? 'Roll again' : 'Roll');
         st.lastRoll = n;
         if (n === 6) { showInfo('', 'You rolled 6 — moving on!'); await sleepMs(900); break; }
@@ -989,7 +1055,7 @@ function playCutscene(id, st, opts = {}) {
         v.playbackRate = speed;
         resumeVideo(v);
         const end = Date.now() + secs * 1000;
-        while (Date.now() < end) { setTimer(Math.ceil((end - Date.now()) / 1000)); await sleepMs(Math.min(250, end - Date.now())); }
+        while (Date.now() < end && !aborted) { setTimer(Math.ceil((end - Date.now()) / 1000)); await sleepMs(Math.min(250, end - Date.now())); }
         setTimer(null);
         quietVideo(v);
         showInfo('', `You rolled ${n}. Roll again — a 6 moves on.`);
@@ -1002,14 +1068,14 @@ function playCutscene(id, st, opts = {}) {
       const v = mediaEl.querySelector('video');
       showInfo('', fillText(s.text, st) || '');
       if (!v) { await waitTap(); return; }
-      v.loop = false; v.currentTime = 0; resumeVideo(v);
+      setLoop(v, false); v.currentTime = 0; resumeVideo(v);
       await new Promise(r => { v.onended = r; onTap = r; });   // ends by itself, or tap to skip
       onTap = null;
     }
     async function countdown(s) {
       const total = Math.max(1, Math.round(num(s.seconds, 10)));
       showInfo('', fillText(s.text, st) || 'Wait…');
-      for (let t = total; t > 0; t--) { setTimer(t); await sleepMs(1000); }
+      for (let t = total; t > 0 && !aborted; t--) { setTimer(t); await sleepMs(1000); }
       setTimer(null);
       if (s.auto) return;
       await new Promise(res => {
@@ -1035,6 +1101,7 @@ function playCutscene(id, st, opts = {}) {
         return { i: i + 1 };
       };
       while (i < steps.length && guard++ < 10000) {
+        if (aborted) return { end: true };
         const s = steps[i];
         let r = { i: i + 1 };
         if (s.type === 'line') {
@@ -1085,10 +1152,11 @@ function playCutscene(id, st, opts = {}) {
     }
     (async () => {
       let depth = 0;
-      while (cs) {
+      while (cs && !aborted) {
         const sig = await runList(cs.steps || []);
         cs = sig && sig.next && depth++ < 20 ? findCs(sig.next) : null;
       }
+      if (aborted) return;
       clearInterval(typing);
       ov.querySelectorAll('video').forEach(v => v.pause());
       ov.classList.add('out');
@@ -2365,9 +2433,9 @@ async function previewSteps(steps) {
   if (saveTimer) await flushSave();
   const st = storyRun(); st.preview = true;
   WATCH_ST = st;
-  await playCutscene({ steps }, st, { preview: true });
+  const r = await playCutscene({ steps }, st, { preview: true });
   WATCH_ST = null;
-  toast('Preview ended — nothing was saved');
+  toast(r && r.exited ? 'Back to the editor' : 'Preview ended — nothing was saved');
 }
 async function preview(id) {
   if (!findCs(id)) return toast('Choose a cutscene first');
