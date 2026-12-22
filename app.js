@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-22 · 37';
+const APP_VERSION = '2026-12-22 · 38';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -958,7 +958,7 @@ function playCutscene(id, st, opts = {}) {
     const ov = document.createElement('div');
     ov.className = 'cs';
     ov.innerHTML = `<div class="cs-media stg"></div>
-      <div class="cs-top">${opts.preview ? '<button class="cs-exit">✕ Exit preview</button>' : '<span></span>'}<button class="cs-skip">Skip ⏭</button></div>
+      <div class="cs-top">${opts.preview ? '<button class="cs-exit">✕ Exit preview</button>' : opts.level ? `<button class="cs-hub">⌂ ${esc(T().hub)}</button>` : '<span></span>'}<button class="cs-skip">Skip ⏭</button></div>
       <div class="cs-bottom"><div class="cs-choices"></div>
         <div class="cs-box"><div class="cs-name"></div><div class="cs-text"></div><div class="cs-more">▼</div></div></div>`;
     document.body.appendChild(ov);
@@ -1002,6 +1002,14 @@ function playCutscene(id, st, opts = {}) {
     }
     ov.addEventListener('click', e => {
       if (e.target.closest('.cs-exit')) { e.stopPropagation(); return exitNow(); }
+      if (e.target.closest('.cs-hub')) {
+        e.stopPropagation();
+        const vids = [...ov.querySelectorAll('video:not([data-twin])')].filter(v => !v.paused);
+        vids.forEach(quietVideo); held = true;          // hold the scene while they decide
+        ask(`Return to the ${T().hub.toLowerCase()}?`, `You’ll lose all progress in this ${T().level.toLowerCase()} and start it from the beginning next time.`, `Back to ${T().hub.toLowerCase()}`, 'danger')
+          .then(ok => { held = false; if (ok) exitNow(); else vids.forEach(resumeVideo); });
+        return;
+      }
       if (!e.target.isConnected || e.target.closest('.cs-choices')) return;
       if (e.target.closest('.cs-skip')) { skipping = true; if (finishType) finishType(); if (onTap) { const f = onTap; onTap = null; f(); } return; }
       if (finishType) return finishType();
@@ -1026,6 +1034,16 @@ function playCutscene(id, st, opts = {}) {
     const sleepMs = ms => new Promise(r => setTimeout(r, ms));
     const timerEl = document.createElement('div'); timerEl.className = 'cs-timer'; timerEl.hidden = true; ov.appendChild(timerEl);
     const setTimer = t => { timerEl.hidden = t == null; if (t != null) timerEl.textContent = `⏱ ${t}s`; };
+    let held = false;                        // true while the "return to hub?" question is open: clocks freeze
+    async function runClock(seconds) {
+      let left = seconds * 1000;
+      while (left > 0 && !aborted) {
+        if (held) { await sleepMs(100); continue; }
+        setTimer(Math.ceil(left / 1000));
+        const step = Math.min(250, left); await sleepMs(step); left -= step;
+      }
+      setTimer(null);
+    }
     function rollDie(label = 'Roll') {
       return new Promise(res => {
         choicesEl.innerHTML = `<button class="btn gold rollbtn" id="rollBtn">${esc(label)}</button>`;
@@ -1057,8 +1075,7 @@ function playCutscene(id, st, opts = {}) {
         showInfo('', triple ? `Three ${n}s in a row! ${speed}× speed for ${secs * 2}s, then you move on.` : `You rolled ${n} — ${speed}× speed${streak === 2 ? ` (one more ${n} moves you on)` : ''}`);
         v.playbackRate = speed;
         resumeVideo(v);
-        const end = Date.now() + secs * (triple ? 2 : 1) * 1000;
-        while (Date.now() < end && !aborted) { setTimer(Math.ceil((end - Date.now()) / 1000)); await sleepMs(Math.min(250, end - Date.now())); }
+        await runClock(secs * (triple ? 2 : 1));
         setTimer(null);
         quietVideo(v);
         if (triple) { if (!aborted) { showInfo('', 'Moving on!'); await sleepMs(900); } break; }
@@ -1079,7 +1096,7 @@ function playCutscene(id, st, opts = {}) {
     async function countdown(s) {
       const total = Math.max(1, Math.round(num(s.seconds, 10)));
       showInfo('', fillText(s.text, st) || 'Wait…');
-      for (let t = total; t > 0 && !aborted; t--) { setTimer(t); await sleepMs(1000); }
+      await runClock(total);
       setTimer(null);
       if (s.auto) return;
       await new Promise(res => {
@@ -2602,7 +2619,14 @@ async function playLevel(id) {
   const loc = levelLoc(id); if (!loc) return;
   const first = !S.done[id];
   S.lastRoll = 0;
-  await playCutscene({ steps: loc.level.steps }, S);
+  const before = JSON.stringify({ flags: S.flags, lastRoll: S.lastRoll });
+  const r = await playCutscene({ steps: loc.level.steps }, S, { level: true });
+  if (r && r.exited) {                                  // left mid-level: undo anything the level changed
+    Object.assign(S, JSON.parse(before));
+    await saveRun();
+    toast(`Back to the ${T().hub.toLowerCase()} — ${loc.level.name} wasn’t finished`);
+    return renderHub();
+  }
   const keys = Math.max(0, num(loc.level.keys, 1)), tr = T();
   if (first) { S.done[id] = true; S.keys[loc.hub.id] = num(S.keys[loc.hub.id]) + keys; }
   await saveRun();
