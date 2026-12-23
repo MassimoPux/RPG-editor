@@ -1,6 +1,6 @@
 'use strict';
 {
-const APP_VERSION = '2026-12-22 · 38';
+const APP_VERSION = '2026-12-23 · 39';
 // =====================================================================
 // Helpers
 // =====================================================================
@@ -1070,16 +1070,16 @@ function playCutscene(id, st, opts = {}) {
         st.lastRoll = n;
         if (n === 6) { showInfo('', 'You rolled 6 — moving on!'); await sleepMs(900); break; }
         streak = n === prev ? streak + 1 : 1; prev = n;
-        const triple = streak >= 3;            // same number three times in a row: play it out for double time, then move on
+        const triple = streak >= 2;            // same number twice in a row: play it out for double time, then move on
         const speed = Math.max(0.0625, num(D.speeds[n - 1], 1));
-        showInfo('', triple ? `Three ${n}s in a row! ${speed}× speed for ${secs * 2}s, then you move on.` : `You rolled ${n} — ${speed}× speed${streak === 2 ? ` (one more ${n} moves you on)` : ''}`);
+        showInfo('', triple ? `Two ${n}s in a row! ${speed}× speed for ${secs * 2}s, then you move on.` : `You rolled ${n} — ${speed}× speed`);
         v.playbackRate = speed;
         resumeVideo(v);
         await runClock(secs * (triple ? 2 : 1));
         setTimer(null);
         quietVideo(v);
         if (triple) { if (!aborted) { showInfo('', 'Moving on!'); await sleepMs(900); } break; }
-        showInfo('', streak === 2 ? `You rolled ${n} twice. Roll again — a 6, or a third ${n}, moves on.` : `You rolled ${n}. Roll again — a 6 moves on.`);
+        showInfo('', `You rolled ${n}. Roll again — a 6, or another ${n}, moves on.`);
       }
       quietVideo(v); v.playbackRate = 1;
     }
@@ -1614,7 +1614,7 @@ function stepUI(s, i, listPath, labels, n) {
     body = `${mediaBtn('Video', p + '.media', 'screen')}
       ${F('Text shown with it (optional)', p + '.text', { area: 1, rows: 2, ph: s.twister ? 'Time Twister! Roll 1–5 to play, 6 to move on.' : '' })}
       ${CHK('⏱ Time Twister', p + '.twister')}
-      ${s.twister ? `<p class="muted small">The player rolls a dice. 1–5 plays the video for a few seconds at ${D.speeds.slice(0, 5).map((v, k) => `${k + 1}=${v}×`).join(', ')}, then they roll again. A 6 moves on — or the same number three times in a row, after playing that speed for double the seconds. Speeds are set in Rules → Dice.</p>
+      ${s.twister ? `<p class="muted small">The player rolls a dice. 1–5 plays the video for a few seconds at ${D.speeds.slice(0, 5).map((v, k) => `${k + 1}=${v}×`).join(', ')}, then they roll again. A 6 moves on — or the same number twice in a row, after playing that speed for double the seconds. Speeds are set in Rules → Dice.</p>
         ${F(`Seconds per roll (blank = ${num(D.seconds, 3)})`, p + '.seconds', { ph: String(num(D.seconds, 3)) })}` : '<p class="muted small">Plays once, then the level carries on (tap to skip).</p>'}`;
   } else if (s.type === 'dice') {
     const covered = new Set(); (s.outcomes || []).forEach(o => { for (let k = Math.max(1, num(o.from)); k <= Math.min(6, num(o.to)); k++) covered.add(k); });
@@ -2261,7 +2261,7 @@ function pageLevel(id) {
 function pageStoryRules() {
   const sub = subtabs([['game', 'Game'], ['dice', 'Dice'], ['names', 'Names']]);
   const r = route().sub, D = G.story.dice;
-  if (r === 'dice') return sub + SECT('dice', '⏱ Time Twister', 'For video steps with Time Twister on: what speed each roll plays at, and for how long before the next roll. A 6 always moves on. Rolling the same number three times in a row also moves on, after playing that speed for double the seconds.',
+  if (r === 'dice') return sub + SECT('dice', '⏱ Time Twister', 'For video steps with Time Twister on: what speed each roll plays at, and for how long before the next roll. A 6 always moves on. Rolling the same number twice in a row also moves on, after playing that speed for double the seconds.',
       `<div class="grid3">${[0, 1, 2, 3, 4].map(k => F(`Roll ${k + 1} speed ×`, `story.dice.speeds.${k}`, { num: 1 })).join('')}${F('Seconds per roll', 'story.dice.seconds', { num: 1 })}</div>
       <p class="muted small">1 = normal speed, 0.5 = half speed, 2 = double. iPhone keeps voices at their normal pitch.</p>`);
   if (r === 'names') return sub + SECT('snames', 'Words used in the game', '', `<div class="grid2">${F('Key', 'story.terms.key', { rr: 1 })}${F('Keys', 'story.terms.keys', { rr: 1 })}${F('Hub', 'story.terms.hub', { rr: 1 })}${F('Level', 'story.terms.level', { rr: 1 })}</div>`);
